@@ -199,10 +199,10 @@
   dependencies:
     "@types/sizzle" "*"
 
-"@types/node@^26.6.6":
-  version "26.6.6"
-  resolved "https://registry.yarnpkg.com/@types/node/-/node-26.6.6.tgz#9ed7b5817e728ed9216ef7c5b7d373fe3b777104"
-  integrity sha512-MzQj+8Kx3XI40OmUAE6Qoh58ZMNstNNMwn2nfd3qWsfe7nDNSqJNzes4njhz6AHwrSHOffSLwXU6yb474Q4aog==
+"@types/node@^26.6.11":
+  version "26.6.11"
+  resolved "https://registry.yarnpkg.com/@types/node/-/node-26.6.11.tgz#17799a1ddc1edfc99222a906a0952b3c9be8794a"
+  integrity sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==
   dependencies:
     undici-types "~8.9.0"
 
@@ -311,10 +311,10 @@
   resolved "https://registry.yarnpkg.com/@typescript/typescript-win32-x64/-/typescript-win32-x64-7.0.2.tgz#cf3b7b0d6ce5635daca4c8e01c189cdcde47ec3c"
   integrity sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g==
 
-frappe-types@^16.7.1:
-  version "16.7.1"
-  resolved "https://registry.yarnpkg.com/frappe-types/-/frappe-types-16.7.1.tgz#c7057b7350ee4488621e9bb82e92a1d85151049c"
-  integrity sha512-B3DJd8V4eIs9kTFepfISctGYPLkVOa9T4OxzL8wU5ilS2heIiRcqQ9ioL3EkMIsmRudwcyP74Mb51soYzFBY9A==
+frappe-types@^16.7.2:
+  version "16.7.2"
+  resolved "https://registry.yarnpkg.com/frappe-types/-/frappe-types-16.7.2.tgz#64eb03462ff6066d77ec135cf8e668e4f0176a25"
+  integrity sha512-VI7t1zbArU4k7sGWweRb1Js43soLTWqJK29rI4M2ARULlzk83S+ULXTtz2Le6IImuCoUVNeUqZ61Jbm/RcpaCQ==
   dependencies:
     "@types/jquery" "^3.5"
 
