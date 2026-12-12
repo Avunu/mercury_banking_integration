@@ -199,16 +199,70 @@ class TestReevaluate(AutoJournalTestCase):
 			transaction_payload(id=uuid(21), glAllocations=[{"glCodeName": "Nonesuch", "amount": -125.5}]),
 		)
 		failed = self.sync(transaction_payload(id=uuid(22)))
-		self.api.replace("GET", f"transaction/{uuid(22)}", {}, status=404)
+		self.api.replace(
+			"GET",
+			f"transaction/{uuid(22)}",
+			{"errors": {"errorCode": "resourceNotFound", "message": "Resource not found"}},
+			status=404,
+		)
 		uncoded = self.sync(transaction_payload(id=uuid(23)))
 		self.api.replace("GET", f"transaction/{uuid(23)}", transaction_payload(id=uuid(23)))
 		digest = self._patch("mercury_banking_integration.sync.gl_codes.notify_failure")
 
 		gl_codes.run_reevaluate(days=10000)
 		digest.assert_called_once()
-		self.assertIn(blocked, digest.call_args.args[1])
-		self.assertIn(failed, digest.call_args.args[1])
-		self.assertNotIn(uncoded, digest.call_args.args[1])
+		subject, body = digest.call_args.args
+		self.assertTrue(subject.startswith("Daily backfill skipped"))
+		# the blocked reason keeps its markup instead of arriving as escaped tags
+		self.assertIn(f"{blocked}: GL code <b>Nonesuch</b> matches no account", body)
+		self.assertIn(f"{failed}: could not fetch {uuid(22)}: HTTP 404: Resource not found", body)
+		self.assertLess(body.index("could not be booked"), body.index(blocked))
+		self.assertLess(body.index("could not be checked"), body.index(failed))
+		self.assertNotIn(uncoded, body)
+
+	def test_a_refused_token_stops_the_sweep_and_leads_the_digest(self):
+		first = self.sync(transaction_payload(id=uuid(25)))
+		second = self.sync(transaction_payload(id=uuid(26)))
+		refused = {
+			"errors": {
+				"errorCode": "ipNotWhitelisted",
+				"ip": "2001:db8::1",
+				"message": "This API token can only be used from whitelisted IP addresses.",
+			}
+		}
+		for transaction_id in (uuid(25), uuid(26)):
+			self.api.replace("GET", f"transaction/{transaction_id}", refused, status=401)
+
+		result = gl_codes.reevaluate_unreconciled(dry_run=False)
+		self.assertEqual(
+			result["aborted"], "HTTP 401: This API token can only be used from whitelisted IP addresses."
+		)
+		self.assertLess(result["checked"], result["examined"])
+		self.assertEqual(result["failed"], [])
+		fetches = self.api.calls("GET", f"transaction/{uuid(25)}") + self.api.calls(
+			"GET", f"transaction/{uuid(26)}"
+		)
+		self.assertEqual(len([call for call in fetches if call.response.status_code == 401]), 1)
+
+		digest = self._patch("mercury_banking_integration.sync.gl_codes.notify_failure")
+		gl_codes.run_reevaluate(days=10000)
+		digest.assert_called_once()
+		subject, body = digest.call_args.args
+		self.assertEqual(subject, "Daily backfill stopped: Mercury refused the API token")
+		self.assertIn("whitelisted IP addresses", body)
+		self.assertNotIn(first, body)
+		self.assertNotIn(second, body)
+
+	def test_an_unexpected_fetch_error_is_described_and_logged(self):
+		bank_transaction = self.sync(transaction_payload(id=uuid(27)))
+		self.api.replace("GET", f"transaction/{uuid(27)}", {"id": "not a transaction"})
+		log_error = self._patch("frappe.log_error")
+
+		result = gl_codes.reevaluate_unreconciled(dry_run=False)
+		self.assertIn(
+			f"{bank_transaction}: could not fetch {uuid(27)}: ValidationError:", result["failed"][0]
+		)
+		log_error.assert_called_once()
 
 	def test_sweep_quiet_when_nothing_is_wrong_and_guarded_when_off(self):
 		digest = self._patch("mercury_banking_integration.sync.gl_codes.notify_failure")
