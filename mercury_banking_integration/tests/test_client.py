@@ -6,7 +6,10 @@
 from __future__ import annotations
 
 import json
+import socket
+import threading
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -26,7 +29,15 @@ from mercury_banking_integration.client import (
 	MercuryServerError,
 )
 from mercury_banking_integration.client.errors import error_for_response
-from mercury_banking_integration.client.http import PRODUCTION_BASE_URL, SANDBOX_BASE_URL, _retry_delay
+from mercury_banking_integration.client.http import (
+	PRODUCTION_BASE_URL,
+	SANDBOX_BASE_URL,
+	IPv4OnlyAdapter,
+	MercuryTransport,
+	_connect_ipv4,
+	_IPv4HTTPSConnection,
+	_retry_delay,
+)
 from mercury_banking_integration.client.models import ArInvoice, MercuryTransaction, Recipient
 from mercury_banking_integration.client.pagination import paginate
 
@@ -467,3 +478,127 @@ class TestRawResponses(ClientTestCase):
 			self.client.get_transaction("x")
 		self.assertEqual(caught.exception.parsed, {"errors": {"message": "nope"}})
 		self.assertEqual(json.loads(caught.exception.body)["errors"]["message"], "nope")
+
+
+class _Hello(BaseHTTPRequestHandler):
+	def do_GET(self) -> None:
+		body = json.dumps({"peer": self.client_address[0]}).encode()
+		self.send_response(200)
+		self.send_header("Content-Type", "application/json")
+		self.send_header("Content-Length", str(len(body)))
+		self.end_headers()
+		self.wfile.write(body)
+
+	def log_message(self, format: str, *args: Any) -> None:
+		pass
+
+
+class TestIPv4Only(UnitTestCase):
+	"""``ipv4_only`` against a real server on 127.0.0.1: no ``responses`` mock,
+	which would answer above the connection layer under test."""
+
+	def setUp(self) -> None:
+		super().setUp()
+		sleep = patch("mercury_banking_integration.client.http.time.sleep")
+		sleep.start()
+		self.addCleanup(sleep.stop)
+		self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Hello)
+		self.port = self.server.server_address[1]
+		thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+		thread.start()
+		self.addCleanup(self.server.server_close)
+		self.addCleanup(self.server.shutdown)
+		self.getaddrinfo = socket.getaddrinfo
+		self.families: list[int] = []
+
+	def _recording(self, *answers: tuple[str, int]):
+		"""getaddrinfo that records the family asked for and answers `answers`
+		(each an IPv4 address and port), or the real lookup when none are given."""
+
+		def fake(host: str, port: int, family: int = 0, *args: Any) -> list[Any]:
+			self.families.append(family)
+			if not answers:
+				return self.getaddrinfo(host, port, family, *args)
+			return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", answer) for answer in answers]
+
+		return patch("mercury_banking_integration.client.http.socket.getaddrinfo", side_effect=fake)
+
+	def _transport(self, **kwargs: Any) -> MercuryTransport:
+		return MercuryTransport(
+			"secret-token:mercury_test_token", base_url=f"http://localhost:{self.port}/", **kwargs
+		)
+
+	def test_off_by_default(self):
+		transport = self._transport()
+		self.assertNotIsInstance(transport.session.get_adapter("https://api.mercury.com/"), IPv4OnlyAdapter)
+
+	def test_connects_over_ipv4_only(self):
+		transport = self._transport(ipv4_only=True)
+		for scheme in ("http", "https"):
+			self.assertIsInstance(
+				transport.session.get_adapter(f"{scheme}://api.mercury.com/"), IPv4OnlyAdapter
+			)
+		with self._recording():
+			self.assertEqual(transport.request("GET", "accounts"), {"peer": "127.0.0.1"})
+		self.assertEqual(set(self.families), {socket.AF_INET})
+
+	def test_https_dials_ipv4_only(self):
+		adapter = self._transport(ipv4_only=True).session.get_adapter("https://api.mercury.com/")
+		assert isinstance(adapter, IPv4OnlyAdapter)
+		pool = adapter.poolmanager.connection_from_url("https://api.mercury.com/")
+		self.assertIs(pool.ConnectionCls, _IPv4HTTPSConnection)
+		conn = _IPv4HTTPSConnection("localhost", self.port)
+		with self._recording():
+			sock = conn._new_conn()
+		try:
+			self.assertEqual(sock.family, socket.AF_INET)
+			self.assertEqual(set(self.families), {socket.AF_INET})
+		finally:
+			sock.close()
+
+	def test_tries_the_next_address(self):
+		closed = socket.socket()
+		closed.bind(("127.0.0.1", 0))
+		dead_port = closed.getsockname()[1]
+		closed.close()
+		transport = self._transport(ipv4_only=True)
+		with self._recording(("127.0.0.1", dead_port), ("127.0.0.1", self.port)):
+			self.assertEqual(transport.request("GET", "accounts"), {"peer": "127.0.0.1"})
+
+	def test_failures_are_connection_errors(self):
+		transport = self._transport(ipv4_only=True, max_retries=0)
+		cases = {
+			"no address": patch(
+				"mercury_banking_integration.client.http.socket.getaddrinfo", return_value=[]
+			),
+			"no such host": patch(
+				"mercury_banking_integration.client.http.socket.getaddrinfo",
+				side_effect=socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+			),
+			"timeout": patch(
+				"mercury_banking_integration.client.http._connect_ipv4", side_effect=TimeoutError
+			),
+		}
+		for name, failure in cases.items():
+			with self.subTest(name), failure, self.assertRaises(MercuryConnectionError):
+				transport.request("GET", "accounts")
+
+	def test_socket_options_timeout_and_source(self):
+		with self._recording(("127.0.0.1", self.port)):
+			sock = _connect_ipv4(
+				"localhost",
+				self.port,
+				5.0,
+				("127.0.0.1", 0),
+				[(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)],
+			)
+		try:
+			self.assertEqual(sock.gettimeout(), 5.0)
+			self.assertEqual(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY), 1)
+			self.assertEqual(sock.family, socket.AF_INET)
+		finally:
+			sock.close()
+		# urllib3's "default" sentinel leaves the socket's timeout alone.
+		with self._recording(("127.0.0.1", self.port)):
+			sock = _connect_ipv4("localhost", self.port, object(), None, None)
+		sock.close()

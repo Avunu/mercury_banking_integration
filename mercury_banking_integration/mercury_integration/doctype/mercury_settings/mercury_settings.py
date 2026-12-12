@@ -49,6 +49,7 @@ class MercurySettings(MercuryARGatewayMixin, Document):
 		enabled: DF.Check
 		events_cursor: DF.Data | None
 		events_last_polled_at: DF.Datetime | None
+		ipv4_only: DF.Check
 		max_reminders: DF.Int
 		payout_mode: DF.Literal["Request Approval", "Direct Send"]
 		payroll_funding_bank_account: DF.Link | None

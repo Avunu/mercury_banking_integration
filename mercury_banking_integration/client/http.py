@@ -10,16 +10,26 @@ Retry conduct mirrors the official mercury-go SDK: retry connection errors,
 being retried). Honors ``Retry-After-Ms``/``Retry-After`` and the SDK's
 ``x-should-retry`` override header.
 
+With ``ipv4_only``, the session connects to Mercury over IPv4 alone: its API
+answers on IPv4 and IPv6, and a server whose allow-listed address is IPv4 must
+not reach it from an IPv6 address instead. Only this transport's session is
+affected, never the process's other connections.
+
 This module is frappe-free by design.
 """
 
 from __future__ import annotations
 
 import random
+import socket
 import time
-from typing import Any
+from typing import Any, cast
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import ConnectTimeoutError, NameResolutionError, NewConnectionError
 
 from mercury_banking_integration.client.errors import (
 	MercuryConnectionError,
@@ -55,6 +65,85 @@ def _retry_delay(response: requests.Response | None, attempt: int) -> float:
 	return delay * (0.75 + random.random() * 0.5)  # jitter
 
 
+def _connect_ipv4(
+	host: str,
+	port: int,
+	timeout: object,
+	source_address: tuple[str, int] | None,
+	socket_options: list[tuple[int, int, int | bytes]] | None,
+) -> socket.socket:
+	"""``socket.create_connection`` over the host's IPv4 addresses only."""
+	last_error: OSError | None = None
+	for family, socktype, proto, _canonname, address in socket.getaddrinfo(
+		host, port, socket.AF_INET, socket.SOCK_STREAM
+	):
+		sock = socket.socket(family, socktype, proto)
+		try:
+			for option in socket_options or ():
+				sock.setsockopt(*option)
+			# urllib3 passes a float, None, or its own "default" sentinel.
+			if timeout is None or isinstance(timeout, int | float):
+				sock.settimeout(timeout)
+			if source_address:
+				sock.bind(source_address)
+			sock.connect(address)
+		except OSError as exc:
+			sock.close()
+			last_error = exc
+			continue
+		return sock
+	raise last_error or OSError(f"{host} has no IPv4 address")
+
+
+def _new_ipv4_conn(conn: HTTPConnection) -> socket.socket:
+	"""urllib3's ``_new_conn``, with its error mapping, over IPv4 only."""
+	try:
+		return _connect_ipv4(conn.host, conn.port, conn.timeout, conn.source_address, conn.socket_options)
+	except socket.gaierror as exc:
+		raise NameResolutionError(conn.host, conn, exc) from exc
+	except TimeoutError as exc:
+		raise ConnectTimeoutError(
+			conn, f"Connection to {conn.host} timed out. (connect timeout={conn.timeout})"
+		) from exc
+	except OSError as exc:
+		raise NewConnectionError(conn, f"Failed to establish a new connection: {exc}") from exc
+
+
+class _IPv4HTTPConnection(HTTPConnection):
+	def _new_conn(self) -> socket.socket:
+		return _new_ipv4_conn(self)
+
+
+class _IPv4HTTPSConnection(HTTPSConnection):
+	def _new_conn(self) -> socket.socket:
+		return _new_ipv4_conn(self)
+
+
+# urllib3 types ConnectionCls as connection protocols that exist only for type
+# checkers, and which a subclass of its own HTTPConnection doesn't satisfy in name.
+class _IPv4HTTPConnectionPool(HTTPConnectionPool):
+	ConnectionCls = cast(Any, _IPv4HTTPConnection)
+
+
+class _IPv4HTTPSConnectionPool(HTTPSConnectionPool):
+	ConnectionCls = cast(Any, _IPv4HTTPSConnection)
+
+
+class IPv4OnlyAdapter(HTTPAdapter):
+	"""A ``requests`` adapter whose connections resolve and dial IPv4 only.
+
+	Direct connections only: through a proxy, the proxy chooses the family.
+	"""
+
+	def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+		super().init_poolmanager(*args, **kwargs)
+		# This manager's own map, not the module's shared one. urllib3 types the
+		# attribute as exactly its two classes, not their subclasses.
+		self.poolmanager.pool_classes_by_scheme = cast(
+			Any, {"http": _IPv4HTTPConnectionPool, "https": _IPv4HTTPSConnectionPool}
+		)
+
+
 class MercuryTransport:
 	"""Thin authenticated HTTP layer over ``requests``."""
 
@@ -68,11 +157,16 @@ class MercuryTransport:
 		base_url: str | None = None,
 		session: requests.Session | None = None,
 		user_agent: str = "mercury_banking_integration (frappe)",
+		ipv4_only: bool = False,
 	) -> None:
 		self.base_url = (base_url or (SANDBOX_BASE_URL if sandbox else PRODUCTION_BASE_URL)).rstrip("/") + "/"
 		self.timeout = timeout
 		self.max_retries = max_retries
 		self.session = session or requests.Session()
+		if ipv4_only:
+			adapter = IPv4OnlyAdapter()
+			self.session.mount("https://", adapter)
+			self.session.mount("http://", adapter)
 		self.session.headers.update(
 			{
 				"Authorization": f"Bearer {api_token}",
