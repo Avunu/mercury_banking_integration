@@ -47,6 +47,20 @@ class MercuryAPIError(MercuryError):
 			return None
 		return parsed if isinstance(parsed, dict) else None
 
+	@property
+	def summary(self) -> str:
+		"""One line for an alert: the status plus Mercury's own ``errors.message``.
+
+		Mercury explains itself in the body (``{"errors": {"errorCode", "message"}}``),
+		e.g. naming the IP an ``ipNotWhitelisted`` 401 came from. A body without one
+		(a proxy's HTML 503, say) is left out rather than pasted raw.
+		"""
+		errors = (self.parsed or {}).get("errors")
+		message = errors.get("message") if isinstance(errors, dict) else None
+		if isinstance(message, str) and message.strip():
+			return f"HTTP {self.status_code}: {' '.join(message.split())}"
+		return f"HTTP {self.status_code}"
+
 
 class MercuryAuthError(MercuryAPIError):
 	"""401/403 — bad token, missing scope, or IP not whitelisted."""
