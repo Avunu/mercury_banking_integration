@@ -11358,6 +11358,8 @@ declare global {
 			enabled?: 0 | 1;
 			/** Use Sandbox · Check */
 			use_sandbox?: 0 | 1;
+			/** Connect over IPv4 Only · Check */
+			ipv4_only?: 0 | 1;
 			/** Company · Link → Company */
 			company?: string | null;
 			/** API Token · Password */
