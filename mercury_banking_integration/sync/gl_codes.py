@@ -33,6 +33,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, escape_html, today
 
+from mercury_banking_integration.client import MercuryAPIError, MercuryAuthError, MercuryError
 from mercury_banking_integration.payouts.recipients import get_party_for_recipient
 from mercury_banking_integration.sync.client_factory import get_client, get_settings
 from mercury_banking_integration.utils.alerts import notify_failure
@@ -89,6 +90,14 @@ def is_exportable(account_name: str) -> bool:
 def allocations_balance(pairs: list[tuple[str, Decimal]], amount: Decimal) -> bool:
 	"""Every cent must be coded — a partially coded transaction cannot balance a JE."""
 	return sum((pair[1] for pair in pairs), Decimal(0)) == amount
+
+
+def describe_failure(exc: Exception) -> str:
+	"""Why a fetch failed, in one line: Mercury's own message when it gave one."""
+	if isinstance(exc, MercuryAPIError):
+		return exc.summary
+	text = " ".join(str(exc).split())[:200]
+	return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
 # -------------------------------------------------------------------- resolution
@@ -272,16 +281,25 @@ def reevaluate_unreconciled(from_date: str | None = None, dry_run: bool = True) 
 
 	booked: list[str] = []
 	would_book: list[str] = []
-	blocked: list[str] = []
-	failed: list[str] = []
+	blocked: list[str] = []  # each reason is an HTML fragment, as resolve_legs builds it
+	failed: list[str] = []  # plain text
+	checked = len(rows)
+	aborted: str | None = None
 	client = get_client(settings=settings, require_enabled=True)
 
-	for row in rows:
+	for index, row in enumerate(rows):
 		name = str(row.name)
 		try:
 			txn = client.get_transaction(str(row.transaction_id))
-		except Exception:
-			failed.append(f"{name}: could not fetch {row.transaction_id}")
+		except MercuryAuthError as exc:
+			# The token itself was refused (revoked, short of scope, or used from an IP
+			# off its whitelist), so every remaining fetch would fail the same way.
+			checked, aborted = index, exc.summary
+			break
+		except Exception as exc:
+			if not isinstance(exc, MercuryError):
+				frappe.log_error(title=f"Mercury sweep could not read transaction {row.transaction_id}")
+			failed.append(f"{name}: could not fetch {row.transaction_id}: {describe_failure(exc)}")
 			continue
 
 		legs, reason = plan_journal(name, txn, settings)
@@ -301,6 +319,8 @@ def reevaluate_unreconciled(from_date: str | None = None, dry_run: bool = True) 
 	return {
 		"dry_run": dry_run,
 		"examined": len(rows),
+		"checked": checked,
+		"aborted": aborted,
 		"booked": booked,
 		"would_book": would_book,
 		"blocked": blocked,
@@ -327,17 +347,46 @@ def run_reevaluate(days: int) -> None:
 	``SYNC_OVERLAP_DAYS``. Blocked and failed rows are mailed as one digest per
 	run rather than per transaction; the repeat each day is deliberate, since a
 	blocked row is a misconfiguration nobody would otherwise see.
+
+	A refused API token stops the sweep and leads the digest: it is one fault, not a
+	row per transaction, and it also breaks the sync, polling and payouts.
 	"""
 	from_date = cast("str", add_days(today(), -abs(days)))
 	result = reevaluate_unreconciled(from_date=from_date, dry_run=False)
 
-	problems = cast("list[str]", result["blocked"] + result["failed"])
-	if not problems:
+	aborted = cast("str | None", result["aborted"])
+	blocked = cast("list[str]", result["blocked"])
+	failed = cast("list[str]", result["failed"])
+	if not (aborted or blocked or failed):
 		return
-	items = "".join(f"<li>{escape_html(problem)}</li>" for problem in problems)
-	notify_failure(
-		f"Daily backfill skipped {len(problems)} transaction(s)",
-		f"The daily auto-journal sweep examined {result['examined']} unreconciled transaction(s)"
-		f" back to {from_date} and booked {len(result['booked'])}."
-		f" These are GL-coded but could not be booked:<ul>{items}</ul>",
-	)
+
+	booked = len(result["booked"])
+	if aborted:
+		subject = "Daily backfill stopped: Mercury refused the API token"
+		summary = (
+			"<p>The daily auto-journal sweep stopped because Mercury refused the API token:</p>"
+			f"<p><b>{escape_html(aborted)}</b></p>"
+			f"<p>It checked {result['checked']} of {result['examined']} unreconciled transaction(s)"
+			f" back to {from_date} and booked {booked}. Other calls made with this token, such as"
+			" the hourly transaction sync, event polling and payouts, are most likely failing the"
+			" same way. Fix it under the API token's settings in Mercury; the next sweep checks"
+			" everything this one skipped.</p>"
+		)
+	else:
+		subject = f"Daily backfill skipped {len(blocked) + len(failed)} transaction(s)"
+		summary = (
+			f"<p>The daily auto-journal sweep examined {result['examined']} unreconciled"
+			f" transaction(s) back to {from_date} and booked {booked}.</p>"
+		)
+
+	sections = [summary]
+	if blocked:
+		# Already HTML: a naming-series name plus a resolve_legs reason, which escapes its own values.
+		items = "".join(f"<li>{problem}</li>" for problem in blocked)
+		sections.append(f"<p>These are GL-coded but could not be booked:</p><ul>{items}</ul>")
+	if failed:
+		items = "".join(f"<li>{escape_html(problem)}</li>" for problem in failed)
+		sections.append(
+			f"<p>These could not be checked or booked, and the next sweep retries them:</p><ul>{items}</ul>"
+		)
+	notify_failure(subject, "".join(sections))
