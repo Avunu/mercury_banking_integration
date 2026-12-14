@@ -171,6 +171,26 @@ class TestErrors(UnitTestCase):
 		self.assertIsNone(error_for_response(400, "[1, 2]", method="GET", path="x").parsed)
 		self.assertIn("HTTP 400", str(error_for_response(400, "bad", method="GET", path="x")))
 
+	def test_summary_quotes_mercurys_message(self):
+		body = (
+			'{"errors":{"errorCode":"ipNotWhitelisted","ip":"2001:db8::1",'
+			'"message":"Your current IP address (2001:db8::1)\\nis not whitelisted."}}'
+		)
+		self.assertEqual(
+			error_for_response(401, body, method="GET", path="x").summary,
+			"HTTP 401: Your current IP address (2001:db8::1) is not whitelisted.",
+		)
+		for unhelpful in (
+			"<html>Service Unavailable</html>",
+			"{}",
+			'{"errors": "x"}',
+			'{"errors": {"message": " "}}',
+		):
+			with self.subTest(body=unhelpful):
+				self.assertEqual(
+					error_for_response(503, unhelpful, method="GET", path="x").summary, "HTTP 503"
+				)
+
 
 class TestPagination(ClientTestCase):
 	def test_cursor_follow_and_stop(self):

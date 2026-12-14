@@ -47,7 +47,9 @@ When a transaction is coded but cannot be booked (a GL code with no matching acc
 
 ## Transactions coded later
 
-Mercury sends no event when you add a GL code, and the hourly sync only re-reads the last 3 days. So once a day the app re-checks every unreconciled Mercury transaction from the last **Daily Backfill (Days)** days (90 by default) and books the ones that have become ready. Transactions that are coded but blocked are listed in one alert per day. Each transaction checked costs one call to Mercury.
+Mercury sends no event when you add a GL code, and the hourly sync only re-reads the last 3 days. So once a day the app re-checks every unreconciled Mercury transaction from the last **Daily Backfill (Days)** days (90 by default) and books the ones that have become ready. Transactions that are coded but blocked are listed in one alert per day, with the reason for each. Transactions it could not fetch from Mercury are listed in the same alert with Mercury's reason. Each transaction checked costs one call to Mercury.
+
+If Mercury refuses the API token itself, for example because the server's IP address is not on the token's allow list, the sweep stops at the first refusal instead of failing every transaction. Its alert, "Daily backfill stopped: Mercury refused the API token", quotes Mercury's reason. The hourly sync, event polling and payouts fail the same way until the token is fixed.
 
 To sweep on demand, or further back, run this from the bench directory. It is a dry run that lists what it would book; pass `"dry_run": false` to book, and `"from_date"` to limit how far back it looks (no limit by default):
 
