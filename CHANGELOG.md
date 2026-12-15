@@ -1,5 +1,17 @@
 # Changelog
 
+## [16.2.0](https://github.com/Avunu/mercury_banking_integration/compare/v16.1.1...v16.2.0) (2026-12-15)
+
+
+### Features
+
+* **settings:** connect to Mercury over IPv4 only ([#116](https://github.com/Avunu/mercury_banking_integration/issues/116)) ([01ecd52](https://github.com/Avunu/mercury_banking_integration/commit/01ecd5259c70580111e3f3b898d5fc2b020eb691))
+
+
+### Bug Fixes
+
+* say why the daily auto-journal sweep could not fetch a transaction ([#115](https://github.com/Avunu/mercury_banking_integration/issues/115)) ([2200b6e](https://github.com/Avunu/mercury_banking_integration/commit/2200b6e14ddcad8bd5c2b8aaf15614b87e46dad3))
+
 ## [16.1.1](https://github.com/Avunu/mercury_banking_integration/compare/v16.1.0...v16.1.1) (2026-11-21)
 
 
