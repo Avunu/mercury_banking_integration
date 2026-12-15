@@ -25,13 +25,14 @@ The **Mercury** menu appears once **Enabled** is saved.
 
 ### Credentials
 
-| Field                 | What it does                                                                                                              | Default |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------- |
-| **Enabled**           | Turns the whole integration on. With it unticked, every scheduled job returns at once and the **Mercury** menu is hidden. | Off     |
-| **Use Sandbox**       | Talks to Mercury's sandbox instead of production, with the **Sandbox API Token**.                                         | Off     |
-| **Company**           | The ERPNext company whose accounts the app books to. Required when **Enabled** is ticked.                                 |         |
-| **API Token**         | The production token, shown when **Use Sandbox** is unticked. Stored encrypted.                                           |         |
-| **Sandbox API Token** | The sandbox token, shown when **Use Sandbox** is ticked. Stored encrypted.                                                |         |
+| Field                      | What it does                                                                                                                                                                                                                                  | Default |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| **Enabled**                | Turns the whole integration on. With it unticked, every scheduled job returns at once and the **Mercury** menu is hidden.                                                                                                                     | Off     |
+| **Use Sandbox**            | Talks to Mercury's sandbox instead of production, with the **Sandbox API Token**.                                                                                                                                                             | Off     |
+| **Company**                | The ERPNext company whose accounts the app books to. Required when **Enabled** is ticked.                                                                                                                                                     |         |
+| **Connect over IPv4 Only** | Reaches Mercury over IPv4 alone, so requests come from the server's IPv4 address. Tick it when the address on Mercury's IP allow list is IPv4 and the server also has IPv6: Mercury's API answers on both, and IPv6 is otherwise tried first. | Off     |
+| **API Token**              | The production token, shown when **Use Sandbox** is unticked. Stored encrypted.                                                                                                                                                               |         |
+| **Sandbox API Token**      | The sandbox token, shown when **Use Sandbox** is ticked. Stored encrypted.                                                                                                                                                                    |         |
 
 Saving with **Enabled** ticked lists your Mercury accounts once to check the token. A token Mercury refuses stops the save with "Mercury API token validation failed", followed by Mercury's answer.
 
@@ -120,7 +121,7 @@ Alerts go out through the site's outgoing email with a subject that starts with 
 
 - A read-only token is enough for bank sync, automatic journal entries and invoice polling.
 - Creating invoices needs a read-write or custom-scoped token.
-- **Direct Send** needs a read-write token and the server's fixed outgoing IP address on Mercury's allow list. **Request Approval** needs neither, but a second Mercury user approves each payment in Mercury.
+- **Direct Send** needs a read-write token and the server's fixed outgoing IP address on Mercury's allow list. If that address is IPv4 and the server also has IPv6, tick **Connect over IPv4 Only**, or Mercury sees the server's IPv6 address and refuses the payment. **Request Approval** needs neither, but a second Mercury user approves each payment in Mercury.
 
 Token scopes are Mercury's own and can change; check them in Mercury's API token settings.
 
