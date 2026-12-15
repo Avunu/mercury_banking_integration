@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, cast
 
 import frappe
 
+from mercury_banking_integration.client.http import IPv4OnlyAdapter
 from mercury_banking_integration.sync.client_factory import get_client, get_settings
 from mercury_banking_integration.tests.utils import API_TOKEN, MercuryTestCase, set_settings
 
@@ -40,6 +41,15 @@ class TestMercurySettings(MercuryTestCase):
 		client = get_client(settings=settings)
 		self.assertIn("api-sandbox.mercury.com", client.transport.base_url)
 		self.assertEqual(settings.get_api_token(), "secret-token:sandbox")
+
+	def test_ipv4_only_reaches_the_client(self):
+		self.configure()
+		set_settings(ipv4_only=0)
+		adapter = get_client().transport.session.get_adapter("https://api.mercury.com/")
+		self.assertNotIsInstance(adapter, IPv4OnlyAdapter)
+		set_settings(ipv4_only=1)
+		adapter = get_client().transport.session.get_adapter("https://api.mercury.com/")
+		self.assertIsInstance(adapter, IPv4OnlyAdapter)
 
 	def test_a_missing_token_is_reported(self):
 		set_settings(use_sandbox=1)

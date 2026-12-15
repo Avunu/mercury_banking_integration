@@ -34,5 +34,6 @@ def get_client(*, settings: MercurySettings | None = None, require_enabled: bool
 	return MercuryClient(
 		settings.get_api_token(),
 		sandbox=bool(settings.use_sandbox),
+		ipv4_only=bool(settings.ipv4_only),
 		user_agent=f"mercury_banking_integration/{frappe.get_attr('mercury_banking_integration.__version__')} (frappe)",
 	)

@@ -7,6 +7,7 @@
   "credentials_section",
   "enabled",
   "use_sandbox",
+  "ipv4_only",
   "company",
   "credentials_column",
   "api_token",
@@ -74,6 +75,13 @@
    "fieldname": "use_sandbox",
    "fieldtype": "Check",
    "label": "Use Sandbox"
+  },
+  {
+   "default": "0",
+   "description": "Reach Mercury over IPv4 only, so its requests come from this server's IPv4 address. Tick it when Mercury's IP allow list holds an IPv4 address and the server also has IPv6: Mercury's API answers on both, and IPv6 is otherwise tried first.",
+   "fieldname": "ipv4_only",
+   "fieldtype": "Check",
+   "label": "Connect over IPv4 Only"
   },
   {
    "fieldname": "company",
@@ -384,7 +392,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-08-18 16:00:00.000000",
+ "modified": "2026-12-12 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Mercury Integration",
  "name": "Mercury Settings",
