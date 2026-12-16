@@ -28,5 +28,7 @@ def execute() -> None:
 	if orphans["needs_review"] or orphans["failed"] or deposits["needs_review"] or deposits["failed"]:
 		frappe.log_error(
 			title="Mercury booking repairs need review",
-			message=json.dumps({"orphan_journals": orphans, "check_deposits": deposits}, indent=1, default=str),
+			message=json.dumps(
+				{"orphan_journals": orphans, "check_deposits": deposits}, indent=1, default=str
+			),
 		)

@@ -108,17 +108,17 @@ def matching_payment_entry(bt: frappe._dict) -> tuple[str | None, bool]:
 	return (str(exact[0].name) if len(exact) == 1 else None), bool(candidates)
 
 
-def has_open_payment_entry(bank_transaction: str) -> bool:
-	"""Whether a check deposit still has a Payment Entry waiting for it (no Journal Entry may be booked)."""
-	bt = _bank_transaction(bank_transaction)
-	return bool(bt and bt.transaction_type == CHECK_DEPOSIT and open_payment_entries(bt))
-
-
 def _bank_transaction(name: str) -> frappe._dict | None:
 	return cast(
 		"frappe._dict | None",
 		frappe.db.get_value("Bank Transaction", name, [*BT_FIELDS, "transaction_type"], as_dict=True),
 	)
+
+
+def has_open_payment_entry(bank_transaction: str) -> bool:
+	"""Whether a check deposit still has a Payment Entry waiting for it (no Journal Entry may be booked)."""
+	bt = _bank_transaction(bank_transaction)
+	return bool(bt and bt.transaction_type == CHECK_DEPOSIT and open_payment_entries(bt))
 
 
 def _is_reconciled(name: str) -> bool:
@@ -150,6 +150,17 @@ def _reconcile(bt: frappe._dict, payment_entry: str) -> None:
 		)
 	finally:
 		frappe.set_user(user)  # nosemgrep: frappe-setuser -- restores the caller's user after the booking
+
+
+def _unreconcile(bank_transaction: str) -> None:
+	from erpnext.accounts.doctype.bank_transaction.bank_transaction import unreconcile_transaction
+
+	user = cast(str, frappe.session.user)
+	frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- the unreconcile only
+	try:
+		unreconcile_transaction(bank_transaction)
+	finally:
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- restores the caller's user
 
 
 def reconcile_check_deposit(bank_transaction: str, txn: MercuryTransaction) -> str | None:
@@ -242,8 +253,6 @@ def repair_check_deposits(dry_run: bool = True) -> dict:
 	reconciled against the Payment Entry. A deposit with several open Payment Entries, or
 	none certain, is reported and left alone. Idempotent; dry-run by default.
 	"""
-	from erpnext.accounts.doctype.bank_transaction.bank_transaction import unreconcile_transaction
-
 	rows = cast(
 		"list[frappe._dict]",
 		frappe.db.sql(
@@ -285,14 +294,7 @@ def repair_check_deposits(dry_run: bool = True) -> dict:
 			continue
 		frappe.db.savepoint(SAVEPOINT)
 		try:
-			user = cast(str, frappe.session.user)
-			frappe.set_user(
-				"Administrator"
-			)  # nosemgrep: frappe-setuser -- unreconcile saves with the session user
-			try:
-				unreconcile_transaction(str(bt.name))  # cancels the Journal Entry it created
-			finally:
-				frappe.set_user(user)  # nosemgrep: frappe-setuser -- restores the caller's user
+			_unreconcile(str(bt.name))  # cancels the Journal Entry it created
 			_reconcile(bt, payment_entry)
 		except Exception:
 			frappe.db.rollback(save_point=SAVEPOINT)

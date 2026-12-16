@@ -344,7 +344,7 @@ class TestInternalTransfers(MercuryTestCase):
 				events.append("unlock")
 
 		self._patch("mercury_banking_integration.sync.transfers.filelock", side_effect=spy_lock)
-		self.commit.side_effect = lambda *a, **k: events.append("commit")
+		self.commit.side_effect = lambda *_args, **_kwargs: events.append("commit")
 		self.assertTrue(transfers.reconcile_internal_transfer(in_leg, self.txn(85, 500)))
 		self.assertEqual(events, ["commit", "lock", "commit", "unlock"])
 
