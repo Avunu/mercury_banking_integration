@@ -3,7 +3,7 @@ title: Bank sync
 description: Connect your Mercury accounts to ERPNext Bank Accounts, import their transactions, and keep them current with the webhook, the poll and replays.
 nav_title: Bank sync
 order: 3
-updated: 2026-10-26
+updated: 2026-12-15
 ---
 
 Bank sync brings Mercury into ERPNext's own banking documents. Each Mercury account is a Bank Account, and each Mercury transaction is a Bank Transaction that you reconcile in the Bank Reconciliation Tool as usual, or that the app reconciles for you (see [Automatic journal entries](auto-journal.md)).
@@ -20,6 +20,14 @@ In **Mercury Settings**, choose **Mercury → Sync Accounts**. The app lists you
 1. Skips it when a Bank Account already carries its **Mercury Account ID**.
 2. Otherwise adopts an existing Bank Account that has the same account number (the last four digits or more are enough, for numbers an earlier integration stored masked), or the same name under the `Mercury` bank. Adopting writes the **Mercury Account ID**, corrects the account and routing numbers from Mercury, and re-enables the Bank Account.
 3. Otherwise creates a Bank Account named after the account's nickname, under a `Mercury` Bank (created the first time), with a GL account of the same name under the company's Bank group account (an existing Bank ledger account of that name is reused). When two accounts share a nickname, the second gets the last four digits of its number added.
+
+Mercury lists credit cards separately from checking and savings, and gives a card no name or account number. **Sync Accounts** links each active card the same way:
+
+- If a Bank Account is already linked to it, it is skipped.
+- Otherwise, if there is exactly one active card and exactly one unlinked credit card Bank Account under the `Mercury` bank, that Bank Account is adopted. It is the case when you created the card's Bank Account yourself before syncing.
+- Otherwise a Bank Account named `Mercury Credit` is created, marked as a credit card, with a GL account of the same name under the company's Bank group account.
+
+A card's purchases are imported as withdrawals and its payments as deposits, like any other account. If Mercury refuses to list the cards (an organization without one, or a token without access), the other accounts still sync and the message says why the cards were skipped.
 
 A Mercury account that is archived or deleted is never adopted or created; if a Bank Account is still linked to it, that Bank Account is disabled. A message then says how many Bank Accounts were created, adopted, already linked and disabled, and names the ones adopted.
 

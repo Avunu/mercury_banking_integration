@@ -16,10 +16,12 @@ from typing import TYPE_CHECKING, cast
 import frappe
 from frappe import _
 
+from mercury_banking_integration.client import MercuryAPIError
 from mercury_banking_integration.sync.client_factory import get_client, get_settings
 
 if TYPE_CHECKING:
-	from mercury_banking_integration.client.models import MercuryAccount
+	from mercury_banking_integration.client import MercuryClient
+	from mercury_banking_integration.client.models import MercuryAccount, MercuryCreditAccount
 
 MERCURY_BANK_NAME = "Mercury"
 INACTIVE_ACCOUNT_STATUSES = frozenset({"archived", "deleted"})
@@ -99,6 +101,26 @@ def _create_bank_account(account: MercuryAccount, company: str) -> str:
 	return str(doc.name)
 
 
+def _create_credit_bank_account(account: MercuryCreditAccount, company: str) -> str:
+	"""Bank Account for a Mercury credit card, which Mercury gives no name or number."""
+	account_name = "Mercury Credit"
+	if frappe.db.exists("Bank Account", f"{account_name} - {MERCURY_BANK_NAME}"):
+		account_name = f"{account_name} ••{account.id[-4:]}"
+	doc = frappe.get_doc(
+		{
+			"doctype": "Bank Account",
+			"account_name": account_name,
+			"bank": ensure_mercury_bank(),
+			"account": _ensure_gl_account(account_name, company),
+			"is_company_account": 1,
+			"is_credit_card": 1,
+			"company": company,
+			"mercury_account_id": account.id,
+		}
+	).insert(ignore_permissions=True)
+	return str(doc.name)
+
+
 def _normalize_account_number(value: str | None) -> str:
 	return "".join(char for char in (value or "") if char.isdigit())
 
@@ -108,7 +130,7 @@ def _adoptable_bank_accounts(active_ids: set[str]) -> list[frappe._dict]:
 	docs whose mapping points at a stale/archived Mercury account id."""
 	rows = frappe.get_all(
 		"Bank Account",
-		fields=["name", "account_name", "bank", "bank_account_no", "mercury_account_id"],
+		fields=["name", "account_name", "bank", "bank_account_no", "mercury_account_id", "is_credit_card"],
 	)
 	return [row for row in rows if (row.mercury_account_id or "") not in active_ids]
 
@@ -119,6 +141,8 @@ def _match_existing_bank_account(account: MercuryAccount, candidates: list[frapp
 	Cascade: normalized account number (exact, then ≥4-digit tail — Plaid often
 	stored masked numbers), then account-name match at the Mercury bank.
 	"""
+	# a card account is only ever claimed by a Mercury credit card, and the reverse
+	candidates = [candidate for candidate in candidates if not candidate.is_credit_card]
 	number = _normalize_account_number(account.account_number)
 
 	if number:
@@ -145,6 +169,25 @@ def _match_existing_bank_account(account: MercuryAccount, candidates: list[frapp
 			):
 				return candidate.name
 	return None
+
+
+def _match_credit_bank_account(candidates: list[frappe._dict]) -> str | None:
+	"""The lone unlinked credit card Bank Account at Mercury, or None.
+
+	Mercury credit cards carry no name or number to match on, so only an unambiguous
+	pairing is made: more than one candidate would be a guess.
+	"""
+	cards = [c for c in candidates if c.is_credit_card and c.bank == MERCURY_BANK_NAME]
+	return str(cards[0].name) if len(cards) == 1 else None
+
+
+def _list_credit_accounts(client: MercuryClient) -> tuple[list[MercuryCreditAccount], str | None]:
+	"""``(credit cards, problem)``: an organization without a card, or a token that cannot see
+	it, must not stop the checking and savings accounts from syncing."""
+	try:
+		return client.list_credit_accounts(), None
+	except MercuryAPIError as exc:
+		return [], exc.summary
 
 
 def _adopt_bank_account(bank_account: str, account: MercuryAccount) -> None:
@@ -177,8 +220,10 @@ def sync_mercury_accounts() -> dict:
 	client = get_client(settings=settings, require_enabled=True)
 
 	accounts = [a for a in client.list_accounts() if not a.type or a.type == "mercury"]
+	credit_accounts, credit_problem = _list_credit_accounts(client)
 	active = [a for a in accounts if (a.status or "").lower() not in INACTIVE_ACCOUNT_STATUSES]
-	active_ids = {a.id for a in active}
+	active_credit = [a for a in credit_accounts if (a.status or "").lower() not in INACTIVE_ACCOUNT_STATUSES]
+	active_ids = {a.id for a in active} | {a.id for a in active_credit}
 
 	created: list[str] = []
 	adopted: list[str] = []
@@ -199,7 +244,20 @@ def sync_mercury_accounts() -> dict:
 		else:
 			created.append(_create_bank_account(account, str(settings.company)))
 
-	for account in accounts:
+	for card in active_credit:
+		existing = get_bank_account_name(card.id)
+		if existing:
+			updated.append(existing)
+			continue
+		matched = _match_credit_bank_account(candidates) if len(active_credit) == 1 else None
+		if matched:
+			frappe.db.set_value("Bank Account", matched, {"mercury_account_id": card.id, "disabled": 0})
+			adopted.append(matched)
+			candidates = [c for c in candidates if c.name != matched]
+		else:
+			created.append(_create_credit_bank_account(card, str(settings.company)))
+
+	for account in [*accounts, *credit_accounts]:
 		if account.id in active_ids:
 			continue
 		existing = get_bank_account_name(account.id)
@@ -213,5 +271,7 @@ def sync_mercury_accounts() -> dict:
 	)
 	if adopted:
 		message += "<br>" + _("Adopted existing Bank Accounts: {0}").format(", ".join(adopted))
+	if credit_problem:
+		message += "<br>" + _("Mercury credit cards could not be listed: {0}").format(credit_problem)
 	frappe.msgprint(message)
 	return result

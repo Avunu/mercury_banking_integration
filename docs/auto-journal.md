@@ -3,7 +3,7 @@ title: Automatic journal entries
 description: Export your accounts as Mercury GL codes, let coded transactions book themselves as reconciled Journal Entries, and reconcile internal transfers.
 nav_title: Auto journal
 order: 4
-updated: 2026-10-26
+updated: 2026-12-15
 ---
 
 In Mercury you give each transaction a GL code before you mark it ready. When those GL codes are the names of your ERPNext accounts, the app can book the transaction for you: it creates the Journal Entry, attaches the receipts, and reconciles it with the Bank Transaction. Transfers between two of your Mercury accounts are booked the same way, without a GL code.
@@ -31,6 +31,8 @@ Export and upload again after you add or rename accounts.
 A synced transaction is booked when all of these hold:
 
 - It has posted, and it is not an internal transfer.
+- It is not excluded from accounting in Mercury. A transaction you hide from Mercury's accounting review is never booked, whatever its GL code and receipt.
+- If it is a check deposit, no open Payment Entry waits for it (see [Check deposits](#check-deposits)).
 - It has an attachment in Mercury, unless **Require Attachment** is unticked.
 - Its Bank Transaction is submitted and not yet reconciled, and no Journal Entry has been booked for it before.
 - Every GL code on it (one per split) matches the **Account Name** of exactly one enabled, non-group Liability, Income, Expense or Equity account of the **Company**.
@@ -60,11 +62,35 @@ bench --site <SITE_NAME> execute mercury_banking_integration.sync.gl_codes.reeva
 > [!WARNING]
 > The Journal Entry is dated on the transaction's own date. A long backlog can therefore post into a period you have already closed.
 
+## Check deposits
+
+A customer's check is usually entered in ERPNext as a Payment Entry when it arrives, and shows up in Mercury as a check deposit days later. Booking a second Journal Entry for the deposit would count the same money twice, so the app first looks for that Payment Entry. It matches a Payment Entry that is submitted, of type Receive, paid into the Bank Account's GL account, not yet cleared or reconciled, and of the same amount, dated up to 30 days before and 7 days after the deposit. Then:
+
+- If exactly one such Payment Entry has the deposit's check number (Mercury's leading zeros are ignored), the deposit is reconciled with it, whether or not the transaction is GL-coded or excluded in Mercury.
+- If other Payment Entries fit but none is certain (a different check number, or two with the same one), nothing is booked. The deposit waits in the Bank Reconciliation Tool, which suggests those Payment Entries.
+- If none fits, the deposit follows the normal rules above.
+
+Once a day the app also reconciles check deposits from the last 90 days with a Payment Entry that was entered after the deposit synced.
+
+To move deposits that an earlier version booked on a new Journal Entry onto their Payment Entry, run the repair. It cancels that Journal Entry and reconciles the deposit with the Payment Entry; it is a dry run unless you pass `"dry_run": false`, and it leaves alone any deposit whose Payment Entry is not certain:
+
+```bash
+bench --site <SITE_NAME> execute mercury_banking_integration.sync.check_deposits.repair_check_deposits --kwargs '{"dry_run": false}'
+```
+
+Migrating to this version runs the repair once.
+
 ## Internal transfers
 
 A transfer between two Mercury accounts arrives as two Bank Transactions, a withdrawal on one account and a deposit on the other. With **Auto Reconcile Internal Transfers** ticked (the default), the app books one Journal Entry with the **Entry Type** Bank Entry, crediting the source bank's GL account and debiting the destination's, and reconciles it with both Bank Transactions. The entry is dated on the withdrawal's date and carries the withdrawal's Mercury id as its reference.
 
 Mercury does not link the two sides. The app reads the last four digits at the end of each side's counterparty name, which Mercury sets to the other account, to find the counter account, then looks there for a transfer in the opposite direction, of the same amount, within 3 days. When several fit, the one on the same date is taken. The first side to sync waits; the second books the pair. If several candidates fit and none or more than one is on the same date, nothing is booked and an alert asks you to reconcile it by hand. Nothing is booked either when one of the two sides is already reconciled.
+
+The two sides are synced by separate jobs that can finish at the same moment, so the app finds the pair and books it under one lock, and commits the booking before the lock is released. A failure part-way undoes the entry rather than leaving a Journal Entry that no Bank Transaction owns. An earlier version could book a pair twice, leaving one copy reconciled with both sides and the other owned by neither; migrating to this version cancels those unowned copies when they are exact duplicates of an owned one. To run it yourself, as a dry run unless you pass `"dry_run": false`:
+
+```bash
+bench --site <SITE_NAME> execute mercury_banking_integration.sync.duplicates.remove_orphan_journal_entries --kwargs '{"dry_run": false}'
+```
 
 This works whether or not **Enable Auto Journal Entries** is ticked.
 

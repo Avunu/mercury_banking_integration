@@ -5,8 +5,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import frappe
 from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import reconcile_vouchers
@@ -29,6 +30,12 @@ from mercury_banking_integration.tests.utils import (
 	transaction_payload,
 	uuid,
 )
+
+if TYPE_CHECKING:
+	from erpnext.accounts.doctype.bank_transaction.bank_transaction import (  # frappe-vulture:ignore
+		BankTransaction,
+	)
+	from erpnext.accounts.doctype.journal_entry.journal_entry import JournalEntry  # frappe-vulture:ignore
 
 
 def make_bank_transaction(bank_account: str, submit: bool = True, **values: Any) -> str:
@@ -327,6 +334,48 @@ class TestInternalTransfers(MercuryTestCase):
 		self.assertEqual(transfers.reconcile_existing_transfers(dry_run=False)["failed"], [_out_leg, in_leg])
 		self.assertEqual(log_error.call_count, 3)
 
+	def test_the_pair_is_decided_and_booked_inside_one_lock_on_a_fresh_snapshot(self):
+		# Two jobs, one per leg, race to book the pair. The one that waits for the lock must
+		# read what the winner committed, so the lock spans the decision and the booking, a
+		# commit before it opens the snapshot, and one before it is released publishes the booking.
+		_out_leg, in_leg = self.transfer_legs(out_id=84, in_id=85)
+		events: list[str] = []
+		real_filelock = transfers.filelock
+
+		@contextlib.contextmanager
+		def spy_lock(*args: Any, **kwargs: Any):
+			with real_filelock(*args, **kwargs):
+				events.append("lock")
+				yield
+				events.append("unlock")
+
+		self._patch("mercury_banking_integration.sync.transfers.filelock", side_effect=spy_lock)
+		self.commit.side_effect = lambda *_args, **_kwargs: events.append("commit")
+		self.assertTrue(transfers.reconcile_internal_transfer(in_leg, self.txn(85, 500)))
+		self.assertEqual(events, ["commit", "lock", "commit", "unlock"])
+
+	def test_a_dry_run_takes_no_lock_and_commits_nothing(self):
+		self.transfer_legs(out_id=86, in_id=87)
+		lock = self._patch("mercury_banking_integration.sync.transfers.filelock")
+		self.assertEqual(transfers.reconcile_existing_transfers()["pairs_would_book"], 1)
+		lock.assert_not_called()
+		self.commit.assert_not_called()
+
+	def test_a_failure_after_the_journal_is_submitted_leaves_no_orphan(self):
+		# create_journal_entry_bts submits the Journal Entry and reconciles the money-out leg;
+		# when reconciling the money-in leg then fails, nothing may stay booked
+		out_leg, in_leg = self.transfer_legs(out_id=88, in_id=89)
+		# core reconciles the money-out leg itself; only the mirror leg goes through this entry point
+		self._patch(
+			"erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.reconcile_vouchers",
+			side_effect=RuntimeError("second leg"),
+		)
+		self.assertIsNone(transfers.reconcile_internal_transfer(in_leg, self.txn(89, 500)))
+		self.notify.assert_called_once()
+		self.assertFalse(frappe.db.exists("Journal Entry", {"cheque_no": uuid(88)}))
+		for leg in (out_leg, in_leg):
+			self.assertFalse(frappe.db.exists("Bank Transaction Payments", {"parent": leg}))
+
 	def test_a_deadlock_propagates_instead_of_alerting(self):
 		# the deadlock victim's transaction is already rolled back, so carrying on would
 		# commit without the leg; the job must fail and be re-read, not alert "reconcile manually"
@@ -484,3 +533,73 @@ class TestDuplicateCleanup(MercuryTestCase):
 		report = duplicates.remove_duplicate_bank_transactions(dry_run=False)
 		self.assertEqual(report["failed"], [uuid(85)])
 		log_error.assert_called_once()
+
+
+class TestOrphanJournalCleanup(MercuryTestCase):
+	"""Unwinding the second Journal Entry a double-booked transfer left owned by no Bank Transaction."""
+
+	def setUp(self) -> None:
+		super().setUp()
+		self.configure(auto_reconcile_transfers=1)
+
+	def booked_transfer(self, out_id: int = 90, in_id: int = 91) -> tuple[str, str]:
+		_out_leg, in_leg = make_transfer_legs(self.fixtures, out_id=out_id, in_id=in_id)
+		journal_entry = transfers.reconcile_internal_transfer(
+			in_leg,
+			MercuryTransaction.model_validate(
+				transaction_payload(id=uuid(in_id), amount=500, kind="internalTransfer")
+			),
+		)
+		return str(journal_entry), uuid(out_id)
+
+	@staticmethod
+	def copy_of(journal_entry: str, **changes: Any) -> str:
+		"""The losing job's Journal Entry: same booking, submitted, reconciled against nothing."""
+		copy = frappe.copy_doc(frappe.get_doc("Journal Entry", journal_entry))
+		copy.update(changes)
+		copy.insert(ignore_permissions=True)
+		copy.submit()
+		return str(copy.name)
+
+	def test_the_orphan_copy_is_cancelled_and_the_owned_entry_kept(self):
+		kept, _cheque_no = self.booked_transfer()
+		orphan = self.copy_of(kept)
+
+		dry = duplicates.remove_orphan_journal_entries()
+		self.assertEqual(dry["journal_entries_cancelled"], [f"{orphan} (kept {kept})"])
+		self.assertEqual(frappe.db.get_value("Journal Entry", orphan, "docstatus"), 1)
+
+		report = duplicates.remove_orphan_journal_entries(dry_run=False)
+		self.assertEqual(report["journal_entries_cancelled"], [f"{orphan} (kept {kept})"])
+		self.assertEqual(frappe.db.get_value("Journal Entry", orphan, "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Journal Entry", kept, "docstatus"), 1)
+		legs = frappe.get_all(
+			"Bank Transaction", filters={"transaction_type": "internalTransfer"}, pluck="status"
+		)
+		self.assertEqual(set(legs), {"Reconciled"})
+		self.assertEqual(duplicates.remove_orphan_journal_entries()["journal_entries_cancelled"], [])
+
+	def test_a_copy_that_books_something_else_is_left_for_review(self):
+		kept, _cheque_no = self.booked_transfer(out_id=92, in_id=93)
+		different = cast("JournalEntry", frappe.copy_doc(frappe.get_doc("Journal Entry", kept)))
+		for row in different.accounts:
+			row.debit_in_account_currency = row.debit_in_account_currency and 400
+			row.credit_in_account_currency = row.credit_in_account_currency and 400
+		different.insert(ignore_permissions=True)
+		different.submit()
+
+		report = duplicates.remove_orphan_journal_entries(dry_run=False)
+		self.assertEqual(report["needs_review"], [different.name])
+		self.assertEqual(frappe.db.get_value("Journal Entry", different.name, "docstatus"), 1)
+
+	def test_an_entry_with_no_owned_twin_is_not_touched(self):
+		kept, _cheque_no = self.booked_transfer(out_id=94, in_id=95)
+		for leg in frappe.get_all(
+			"Bank Transaction", filters={"transaction_type": "internalTransfer"}, pluck="name"
+		):
+			cast("BankTransaction", frappe.get_doc("Bank Transaction", leg)).remove_payment_entries()
+		self.assertEqual(frappe.db.get_value("Journal Entry", kept, "docstatus"), 1)
+		self.assertEqual(
+			duplicates.remove_orphan_journal_entries(dry_run=False)["journal_entries_cancelled"], []
+		)
+		self.assertEqual(frappe.db.get_value("Journal Entry", kept, "docstatus"), 1)

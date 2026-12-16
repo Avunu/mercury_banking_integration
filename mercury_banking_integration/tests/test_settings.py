@@ -150,6 +150,18 @@ class TestSchedulerGates(MercuryTestCase):
 		tasks.backfill_auto_journals()
 		run.assert_called_once_with(7)
 
+	def test_reconcile_check_deposits(self):
+		from mercury_banking_integration import tasks
+
+		run = self._patch("mercury_banking_integration.sync.check_deposits.reconcile_open_check_deposits")
+		self.configure(enabled=0)
+		tasks.reconcile_check_deposits()
+		run.assert_not_called()
+
+		self.configure(enabled=1)
+		tasks.reconcile_check_deposits()
+		run.assert_called_once_with()
+
 	def test_poll_events_and_webhook_health_delegate(self):
 		from mercury_banking_integration import tasks
 

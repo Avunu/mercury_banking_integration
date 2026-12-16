@@ -10,6 +10,7 @@ import hmac
 import json
 import time
 from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import patch
 
 import frappe
 from werkzeug.test import EnvironBuilder
@@ -21,9 +22,13 @@ from mercury_banking_integration.sync import accounts, events, transactions
 from mercury_banking_integration.tests.utils import (
 	ABBR,
 	CHECKING_ID,
+	COMPANY,
+	CREDIT_ID,
 	SAVINGS_ID,
+	SAVINGS_NUMBER,
 	MercuryTestCase,
 	account_payload,
+	credit_payload,
 	event_payload,
 	set_settings,
 	transaction_payload,
@@ -75,6 +80,69 @@ class TestAccountSync(MercuryTestCase):
 		created = cast("BankAccount", frappe.get_doc("Bank Account", "Mercury Treasury - Mercury"))
 		self.assertEqual(created.account, f"Mercury Treasury - {ABBR}")
 		self.assertEqual(frappe.db.get_value("Account", created.account, "account_type"), "Bank")
+
+	def test_credit_card_is_created_when_no_bank_account_exists(self):
+		self.api.replace("GET", "credit", {"accounts": [credit_payload()]})
+		result = accounts.sync_mercury_accounts()
+		self.assertEqual(result["created"], ["Mercury Credit - Mercury"])
+		card = cast("BankAccount", frappe.get_doc("Bank Account", "Mercury Credit - Mercury"))
+		self.assertEqual(card.get("mercury_account_id"), CREDIT_ID)
+		self.assertTrue(card.is_credit_card)
+		self.assertEqual(card.account, f"Mercury Credit - {ABBR}")
+		self.assertEqual(accounts.get_bank_account_name(CREDIT_ID), "Mercury Credit - Mercury")
+		# linked now: a second run only reports it
+		self.assertEqual(accounts.sync_mercury_accounts()["created"], [])
+
+	def test_an_unlinked_credit_card_bank_account_is_adopted(self):
+		# the card's Bank Account was created by hand in ERPNext before it was ever linked
+		card = frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": "Mercury Credit",
+				"bank": accounts.ensure_mercury_bank(),
+				"account": accounts._ensure_gl_account("Mercury Credit", COMPANY),
+				"is_company_account": 1,
+				"is_credit_card": 1,
+				"company": COMPANY,
+			}
+		).insert(ignore_permissions=True)
+		self.api.replace("GET", "credit", {"accounts": [credit_payload()]})
+
+		result = accounts.sync_mercury_accounts()
+		self.assertEqual(result["adopted"], [card.name])
+		self.assertEqual(result["created"], [])
+		self.assertEqual(frappe.db.get_value("Bank Account", card.name, "mercury_account_id"), CREDIT_ID)
+
+	def test_a_checking_account_never_adopts_a_credit_card_bank_account(self):
+		frappe.db.set_value(
+			"Bank Account", self.fixtures.savings, {"mercury_account_id": None, "is_credit_card": 1}
+		)
+		self.api.get(
+			"accounts",
+			{
+				"accounts": [
+					account_payload(id=SAVINGS_ID, accountNumber=SAVINGS_NUMBER, nickname="Mercury Savings")
+				]
+			},
+		)
+		result = accounts.sync_mercury_accounts()
+		self.assertEqual(result["adopted"], [])
+		self.assertEqual(result["created"], ["Mercury Savings ••5202 - Mercury"])
+
+	def test_an_archived_credit_card_is_disabled_not_created(self):
+		card = self.fixtures.savings
+		frappe.db.set_value("Bank Account", card, {"mercury_account_id": CREDIT_ID, "is_credit_card": 1})
+		self.api.replace("GET", "credit", {"accounts": [credit_payload(status="archived")]})
+		result = accounts.sync_mercury_accounts()
+		self.assertEqual(result["disabled"], [card])
+		self.assertEqual(result["created"], [])
+
+	def test_a_refused_credit_listing_does_not_stop_the_other_accounts(self):
+		self.api.replace("GET", "credit", {"message": "forbidden"}, status=403)
+		with patch("frappe.msgprint") as msgprint:
+			result = accounts.sync_mercury_accounts()
+		self.assertEqual(result["updated"], [])
+		self.assertIn("credit cards could not be listed", msgprint.call_args.args[0])
 
 	def test_archived_account_still_mapped_is_disabled(self):
 		self.api.get("accounts", {"accounts": [account_payload(status="archived")]})

@@ -201,11 +201,14 @@ def upsert_transaction(txn: MercuryTransaction) -> str | None:
 
 		if name and frappe.db.get_value("Bank Transaction", name, "docstatus") == 1:
 			from mercury_banking_integration.sync.auto_journal import evaluate
+			from mercury_banking_integration.sync.check_deposits import reconcile_check_deposit
 			from mercury_banking_integration.sync.transfers import reconcile_internal_transfer
 
-			# internal transfers reconcile into a Bank Entry between the two accounts;
-			# everything else follows the categorized auto-journal path
+			# internal transfers reconcile into a Bank Entry between the two accounts, and a
+			# check deposit onto the Payment Entry that recorded the check; everything else
+			# follows the categorized auto-journal path
 			reconcile_internal_transfer(name, txn)
+			reconcile_check_deposit(name, txn)
 			evaluate(name, txn)
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish before the next job takes the lock
 	return name

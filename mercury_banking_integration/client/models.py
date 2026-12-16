@@ -25,6 +25,9 @@ PENDING_STATUSES = frozenset({"pending"})
 POSTED_STATUSES = frozenset({"sent"})
 DEAD_STATUSES = frozenset({"cancelled", "failed", "reversed", "blocked"})
 
+# Transaction.accountingStatus.status value for a transaction excluded from accounting
+EXCLUDED_ACCOUNTING_STATUS = "excluded"
+
 # Invoice.status values (Mercury: Unpaid|Processing|Paid|Cancelled)
 INVOICE_OPEN_STATUSES = frozenset({"Unpaid", "Processing"})
 
@@ -41,6 +44,19 @@ class MercuryModel(BaseModel):
 		populate_by_name=True,
 		alias_generator=to_camel,
 	)
+
+
+class MercuryCreditAccount(MercuryModel):
+	"""A Mercury IO credit card account (``GET /credit``).
+
+	Mercury gives it no name, nickname or account number, only an id, a status and balances.
+	"""
+
+	id: str
+	status: str | None = None
+	created_at: datetime | None = None
+	available_balance: Decimal | None = None
+	current_balance: Decimal | None = None
 
 
 class MercuryAccount(MercuryModel):
@@ -87,6 +103,16 @@ class RelatedTransaction(MercuryModel):
 	relation_kind: str | None = None
 
 
+class AccountingStatus(MercuryModel):
+	"""Where a transaction stands in Mercury's accounting workflow.
+
+	``None`` on the transaction when the organization has no active general ledger.
+	"""
+
+	status: str | None = None  # pending | reviewed | syncing | synced | errored | excluded
+	excluded_at: datetime | None = None
+
+
 class MercuryTransaction(MercuryModel):
 	id: str
 	account_id: str
@@ -120,6 +146,12 @@ class MercuryTransaction(MercuryModel):
 	merchant: dict[str, Any] | None = None
 	details: dict[str, Any] | None = None
 	currency_exchange_info: dict[str, Any] | None = None
+	accounting_status: AccountingStatus | None = None
+
+	@property
+	def is_excluded(self) -> bool:
+		"""Hidden from Mercury's accounting review: nothing should be booked for it."""
+		return bool(self.accounting_status and self.accounting_status.status == EXCLUDED_ACCOUNTING_STATUS)
 
 	@property
 	def is_pending(self) -> bool:

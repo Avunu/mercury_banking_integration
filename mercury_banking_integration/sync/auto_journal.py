@@ -33,6 +33,7 @@ import frappe
 import requests
 from erpnext import get_default_cost_center
 
+from mercury_banking_integration.sync.check_deposits import CHECK_DEPOSIT, has_open_payment_entry
 from mercury_banking_integration.sync.client_factory import get_client, get_settings
 from mercury_banking_integration.sync.gl_codes import Leg, resolve_legs
 from mercury_banking_integration.utils.alerts import notify_failure
@@ -298,12 +299,16 @@ def plan_journal(
 		return [], None  # handled by sync.transfers (Bank Entry between the two accounts)
 	if not txn.is_posted:
 		return [], None
+	if txn.is_excluded:
+		return [], None  # hidden from Mercury's accounting review: the person chose not to book it
 	if settings.require_attachment and not txn.attachments:
 		return [], None
 	if not _bank_transaction_untouched(bank_transaction):
 		return [], None
 	if frappe.db.exists("Journal Entry", {"cheque_no": txn.id, "docstatus": 1}):
 		return [], None
+	if (txn.kind or "") == CHECK_DEPOSIT and has_open_payment_entry(bank_transaction):
+		return [], None  # the check was entered as a Payment Entry: reconcile it, don't book it again
 
 	legs, reason = resolve_legs(txn, settings)
 	if reason or not legs:
