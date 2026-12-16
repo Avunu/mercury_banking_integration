@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 	from erpnext.accounts.doctype.bank_transaction.bank_transaction import (  # frappe-vulture:ignore
 		BankTransaction,
 	)
+	from erpnext.accounts.doctype.journal_entry.journal_entry import JournalEntry  # frappe-vulture:ignore
 
 SAVEPOINT = "mercury_duplicate"
 
@@ -240,7 +241,7 @@ ORPHAN_JOURNALS_SQL = """
 
 
 def _postings(journal_entry: str) -> tuple:
-	doc = frappe.get_doc("Journal Entry", journal_entry)
+	doc = cast("JournalEntry", frappe.get_doc("Journal Entry", journal_entry))
 	return (
 		doc.company,
 		str(doc.posting_date),

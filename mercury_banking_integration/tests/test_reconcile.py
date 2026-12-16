@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import frappe
 from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import reconcile_vouchers
@@ -30,6 +30,12 @@ from mercury_banking_integration.tests.utils import (
 	transaction_payload,
 	uuid,
 )
+
+if TYPE_CHECKING:
+	from erpnext.accounts.doctype.bank_transaction.bank_transaction import (  # frappe-vulture:ignore
+		BankTransaction,
+	)
+	from erpnext.accounts.doctype.journal_entry.journal_entry import JournalEntry  # frappe-vulture:ignore
 
 
 def make_bank_transaction(bank_account: str, submit: bool = True, **values: Any) -> str:
@@ -575,7 +581,7 @@ class TestOrphanJournalCleanup(MercuryTestCase):
 
 	def test_a_copy_that_books_something_else_is_left_for_review(self):
 		kept, _cheque_no = self.booked_transfer(out_id=92, in_id=93)
-		different = frappe.copy_doc(frappe.get_doc("Journal Entry", kept))
+		different = cast("JournalEntry", frappe.copy_doc(frappe.get_doc("Journal Entry", kept)))
 		for row in different.accounts:
 			row.debit_in_account_currency = row.debit_in_account_currency and 400
 			row.credit_in_account_currency = row.credit_in_account_currency and 400
@@ -591,7 +597,7 @@ class TestOrphanJournalCleanup(MercuryTestCase):
 		for leg in frappe.get_all(
 			"Bank Transaction", filters={"transaction_type": "internalTransfer"}, pluck="name"
 		):
-			frappe.get_doc("Bank Transaction", leg).remove_payment_entries()
+			cast("BankTransaction", frappe.get_doc("Bank Transaction", leg)).remove_payment_entries()
 		self.assertEqual(frappe.db.get_value("Journal Entry", kept, "docstatus"), 1)
 		self.assertEqual(
 			duplicates.remove_orphan_journal_entries(dry_run=False)["journal_entries_cancelled"], []

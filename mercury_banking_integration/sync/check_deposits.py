@@ -74,6 +74,7 @@ def open_payment_entries(bt: frappe._dict) -> list[frappe._dict]:
 	amount = flt(bt.deposit)
 	if not gl_account or amount <= 0:
 		return []
+	deposited = cast("str", bt.date)
 	candidates = cast(
 		"list[frappe._dict]",
 		frappe.get_all(
@@ -86,7 +87,7 @@ def open_payment_entries(bt: frappe._dict) -> list[frappe._dict]:
 				"clearance_date": ("is", "not set"),
 				"posting_date": (
 					"between",
-					[add_days(bt.date, -DAYS_BEFORE_DEPOSIT), add_days(bt.date, DAYS_AFTER_DEPOSIT)],
+					[add_days(deposited, -DAYS_BEFORE_DEPOSIT), add_days(deposited, DAYS_AFTER_DEPOSIT)],
 				),
 			},
 			fields=["name", "reference_no", "party"],

@@ -86,7 +86,7 @@ class TestAccountSync(MercuryTestCase):
 		result = accounts.sync_mercury_accounts()
 		self.assertEqual(result["created"], ["Mercury Credit - Mercury"])
 		card = cast("BankAccount", frappe.get_doc("Bank Account", "Mercury Credit - Mercury"))
-		self.assertEqual(card.mercury_account_id, CREDIT_ID)
+		self.assertEqual(card.get("mercury_account_id"), CREDIT_ID)
 		self.assertTrue(card.is_credit_card)
 		self.assertEqual(card.account, f"Mercury Credit - {ABBR}")
 		self.assertEqual(accounts.get_bank_account_name(CREDIT_ID), "Mercury Credit - Mercury")
