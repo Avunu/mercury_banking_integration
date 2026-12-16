@@ -1,5 +1,12 @@
 # Changelog
 
+## [16.2.1](https://github.com/Avunu/mercury_banking_integration/compare/v16.2.0...v16.2.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **sync:** book transfers once, match check deposits to Payment Entries, sync credit cards ([#121](https://github.com/Avunu/mercury_banking_integration/issues/121)) ([894fb36](https://github.com/Avunu/mercury_banking_integration/commit/894fb36c9516a8224ef96004fec451d09ae2b827))
+
 ## [16.2.0](https://github.com/Avunu/mercury_banking_integration/compare/v16.1.1...v16.2.0) (2026-12-15)
 
 
