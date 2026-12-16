@@ -7,3 +7,4 @@
 mercury_banking_integration.patches.v1_1.remove_category_sync
 mercury_banking_integration.patches.v1_2.set_auto_journal_backfill_days
 mercury_banking_integration.patches.v1_3.remove_duplicate_bank_transactions
+mercury_banking_integration.patches.v1_4.repair_transfer_and_check_deposit_bookings

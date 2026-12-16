@@ -76,6 +76,19 @@ class TestAutoJournal(AutoJournalTestCase):
 		# importing again adds nothing
 		self.assertEqual(auto_journal.import_attachments(uuid(1), bank_transaction, journal_entry), 0)
 
+	def test_a_transaction_excluded_from_mercury_accounting_is_not_booked(self):
+		# hidden from the accounting review in Mercury: coded and receipted, but nobody wants it booked
+		bank_transaction = self.sync(
+			coded(accountingStatus={"status": "excluded", "excludedAt": "2026-07-03T09:00:00Z"})
+		)
+		self.assertIsNone(self.journal_for(uuid(1)))
+		self.assertEqual(frappe.db.get_value("Bank Transaction", bank_transaction, "status"), "Unreconciled")
+		self.notify.assert_not_called()
+
+		# any other accounting status books as before
+		self.sync(coded(id=uuid(9), accountingStatus={"status": "reviewed"}))
+		self.assertTrue(self.journal_for(uuid(9)))
+
 	def test_deposit_credits_the_coded_account(self):
 		self.sync(
 			transaction_payload(id=uuid(2), amount=40, glAllocations=[{"glCodeName": EXPENSE, "amount": 40}])

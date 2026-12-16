@@ -53,6 +53,9 @@ if TYPE_CHECKING:
 
 UUID_SQL = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 COUNTER_DATE_WINDOW_DAYS = 3
+SAVEPOINT = "mercury_transfer"
+TRANSFER_LOCK = "mercury_transfer_booking"
+TRANSFER_LOCK_TIMEOUT = 60
 BT_FIELDS = ("name", "date", "bank_account", "deposit", "withdrawal", "bank_party_name", "transaction_id")
 AMBIGUOUS_NOTE = (
 	"Not auto-reconciled: more than one Mercury internal transfer matches as the counter-side."
@@ -216,18 +219,18 @@ def _book_transfer(out_bt: frappe._dict, in_bt: frappe._dict, in_gl: str) -> str
 	return journal_entry
 
 
-def _reconcile_pair(
-	bt: frappe._dict, accounts: dict[str, frappe._dict], dry_run: bool = False
-) -> frappe._dict:
-	"""Resolve and (unless dry-run) book the transfer for one Bank Transaction leg."""
+def _resolve_pair(bt: frappe._dict, accounts: dict[str, frappe._dict]) -> frappe._dict:
+	"""Pair one leg with its counter-side and say what booking it would do.
+
+	``status`` is ``would-book`` when the pair is free to book, otherwise why it is not
+	(``pending``, ``ambiguous``, ``already-booked``, ...).
+	"""
 	counter, reason = _find_counter_side(bt, accounts)
 	if reason != "ok" or counter is None:
 		return frappe._dict(status=reason, bank_transaction=bt.name)
 
 	# orient: which leg is money-out (withdrawal) vs money-in (deposit)
 	out_bt, in_bt = (bt, counter) if flt(bt.withdrawal) > 0 else (counter, bt)
-	# destination GL = the money-in Bank Account's own GL account
-	in_gl = cast("str", frappe.db.get_value("Bank Account", in_bt.bank_account, "account"))
 	canonical = out_bt.transaction_id
 
 	if frappe.db.exists("Journal Entry", {"cheque_no": canonical, "docstatus": 1}):
@@ -235,24 +238,60 @@ def _reconcile_pair(
 	if _is_reconciled(str(out_bt.name)) or _is_reconciled(str(in_bt.name)):
 		return frappe._dict(status="side-already-reconciled", out=out_bt.name, into=in_bt.name)
 
-	result = frappe._dict(
-		status="would-book" if dry_run else "booked",
+	return frappe._dict(
+		status="would-book",
+		out_bt=out_bt,
+		in_bt=in_bt,
 		out=out_bt.name,
 		into=in_bt.name,
 		amount=flt(out_bt.withdrawal),
 		date=str(out_bt.date),
 		reference=canonical,
 	)
+
+
+def _reconcile_pair(
+	bt: frappe._dict, accounts: dict[str, frappe._dict], dry_run: bool = False
+) -> frappe._dict:
+	"""Resolve and (unless dry-run) book the transfer for one Bank Transaction leg.
+
+	Both legs of a transfer are synced by separate jobs, and each job finds the other
+	leg and tries to book the pair. Everything from finding the counter-side to the
+	commit therefore runs under one lock, on a fresh database snapshot, and the booking
+	is committed before the lock is released. Without that, a job that waited for the
+	lock still read the world as it was before the winner booked: it saw nothing booked,
+	booked the pair a second time, and its reconciliation replaced the winner's, leaving
+	the first Journal Entry submitted but tied to neither leg.
+	"""
 	if dry_run:
+		result = _resolve_pair(bt, accounts)
+		result.pop("out_bt", None)
+		result.pop("in_bt", None)
 		return result
 
-	with filelock(f"mercury_transfer_{canonical}", timeout=30):
-		# re-check under lock: the mirror job may have booked it meanwhile
-		if frappe.db.exists("Journal Entry", {"cheque_no": canonical, "docstatus": 1}):
-			return frappe._dict(status="already-booked", out=out_bt.name, into=in_bt.name)
-		if _is_reconciled(str(out_bt.name)) or _is_reconciled(str(in_bt.name)):
-			return frappe._dict(status="side-already-reconciled", out=out_bt.name, into=in_bt.name)
-		result.journal_entry = _book_transfer(out_bt, in_bt, in_gl)
+	# publish this job's own work (the leg it just inserted) so the job holding the lock
+	# can see it, and so no row lock is held while waiting. The next read after the commit
+	# opens the snapshot, and that read happens inside the lock.
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- fresh snapshot under the lock, see the docstring
+	with filelock(TRANSFER_LOCK, timeout=TRANSFER_LOCK_TIMEOUT):
+		result = _resolve_pair(bt, accounts)
+		if result.status != "would-book":
+			return result
+
+		out_bt, in_bt = result.pop("out_bt"), result.pop("in_bt")
+		in_gl = cast("str", frappe.db.get_value("Bank Account", in_bt.bank_account, "account"))
+		frappe.db.savepoint(SAVEPOINT)
+		try:
+			result.journal_entry = _book_transfer(out_bt, in_bt, in_gl)
+		except frappe.QueryDeadlockError, frappe.QueryTimeoutError:
+			raise  # the whole transaction is already gone, see reconcile_internal_transfer
+		except Exception:
+			# the Journal Entry is submitted before the two legs are reconciled: undo it,
+			# or a failed second reconcile leaves a booked entry that no Bank Transaction owns
+			frappe.db.rollback(save_point=SAVEPOINT)
+			raise
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish the booking before the lock is released
+	result.status = "booked"
 	return result
 
 

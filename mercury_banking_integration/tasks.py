@@ -46,6 +46,16 @@ def backfill_auto_journals() -> None:
 	enqueue_reevaluate(days)
 
 
+def reconcile_check_deposits() -> None:
+	"""daily: reconcile check deposits with Payment Entries entered after the deposit synced."""
+	settings = _settings()
+	if not settings.enabled:
+		return
+	from mercury_banking_integration.sync.check_deposits import reconcile_open_check_deposits
+
+	reconcile_open_check_deposits()
+
+
 def poll_events() -> None:
 	"""cron */15: events-API poll (reconciliation net under webhooks)."""
 	from mercury_banking_integration.sync.events import poll_events as _poll

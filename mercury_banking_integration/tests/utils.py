@@ -34,6 +34,7 @@ API_TOKEN = "secret-token:mercury_test_token"
 
 CHECKING_ID = "aaaaaaaa-0000-4000-8000-000000000001"
 SAVINGS_ID = "aaaaaaaa-0000-4000-8000-000000000002"
+CREDIT_ID = "aaaaaaaa-0000-4000-8000-000000000003"
 CHECKING_NUMBER = "000011114101"
 SAVINGS_NUMBER = "000022225202"
 
@@ -76,6 +77,19 @@ def transaction_payload(**overrides: Any) -> dict[str, Any]:
 		"attachments": [],
 		"glAllocations": [],
 		"relatedTransactions": [],
+	}
+	payload.update(overrides)
+	return payload
+
+
+def credit_payload(**overrides: Any) -> dict[str, Any]:
+	"""A ``GET /credit`` account: Mercury gives a card no name, nickname or number."""
+	payload = {
+		"id": CREDIT_ID,
+		"status": "active",
+		"createdAt": "2026-05-13T18:55:40Z",
+		"availableBalance": -1250.0,
+		"currentBalance": 1250.0,
 	}
 	payload.update(overrides)
 	return payload
@@ -168,6 +182,35 @@ def make_payroll(slips: list[tuple[str, float]], payroll_entry: str = PAYROLL_EN
 		).db_insert()
 		names.append(name)
 	return names
+
+
+def make_customer_payment(amount: float = 125.5, reference_no: str = "000123", **values: Any) -> str:
+	"""A customer's check, entered as a Payment Entry into the checking account."""
+	payment_entry = frappe.get_doc(
+		{
+			"doctype": "Payment Entry",
+			"payment_type": "Receive",
+			"company": COMPANY,
+			"posting_date": today(),
+			"party_type": "Customer",
+			"party": CUSTOMER,
+			"paid_from": f"Debtors - {ABBR}",
+			"paid_to": f"Mercury Checking - {ABBR}",
+			"paid_from_account_currency": "USD",
+			"paid_to_account_currency": "USD",
+			"paid_amount": amount,
+			"received_amount": amount,
+			"source_exchange_rate": 1,
+			"target_exchange_rate": 1,
+			"reference_no": reference_no,
+			"reference_date": today(),
+			"mode_of_payment": "Wire Transfer",
+			**values,
+		}
+	)
+	payment_entry.insert(ignore_permissions=True)
+	payment_entry.submit()
+	return str(payment_entry.name)
 
 
 def make_supplier_payment(amount: float = 250.0, **values: Any) -> str:
@@ -325,6 +368,7 @@ def make_fixtures() -> Fixtures:
 def configure_settings(api: MercuryAPI, **values: Any):
 	"""Enable Mercury Settings against the mocked API (validation lists the accounts)."""
 	api.get("accounts", {"accounts": []})
+	api.get("credit", {"accounts": []})
 	settings = frappe.get_single("Mercury Settings")
 	settings.update(
 		{

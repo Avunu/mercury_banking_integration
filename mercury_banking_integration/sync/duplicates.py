@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 import frappe
 from frappe.query_builder import DocType
 from frappe.query_builder.functions import Count
+from frappe.utils import flt
 
 from mercury_banking_integration.payouts.send import PAYOUT_DOCTYPES
 from mercury_banking_integration.sync.transfers import UUID_SQL
@@ -211,5 +212,97 @@ def remove_duplicate_bank_transactions(dry_run: bool = True) -> dict:
 		"journal_entries_cancelled": journal_entries,
 		"needs_review": needs_review,
 		"payouts_reconciled": payouts_reconciled,
+		"failed": failed,
+	}
+
+
+# A booking made twice at once: both Journal Entries are submitted with the same Mercury id
+# in ``cheque_no``, but the reconciliation of one replaced the other's, so one is owned by
+# a Bank Transaction and the other by none.
+ORPHAN_JOURNALS_SQL = """
+	select orphan.name, orphan.cheque_no
+	from `tabJournal Entry` orphan
+	where orphan.docstatus = 1 and orphan.cheque_no regexp %(uuid)s
+		and not exists (
+			select 1 from `tabBank Transaction Payments` payment
+			join `tabBank Transaction` bt on bt.name = payment.parent and bt.docstatus < 2
+			where payment.payment_document = 'Journal Entry' and payment.payment_entry = orphan.name
+		)
+		and exists (
+			select 1 from `tabJournal Entry` twin
+			join `tabBank Transaction Payments` payment
+				on payment.payment_document = 'Journal Entry' and payment.payment_entry = twin.name
+			join `tabBank Transaction` bt on bt.name = payment.parent and bt.docstatus < 2
+			where twin.cheque_no = orphan.cheque_no and twin.docstatus = 1 and twin.name != orphan.name
+		)
+	order by orphan.creation, orphan.name
+"""
+
+
+def _postings(journal_entry: str) -> tuple:
+	doc = frappe.get_doc("Journal Entry", journal_entry)
+	return (
+		doc.company,
+		str(doc.posting_date),
+		sorted((str(row.account), flt(row.debit), flt(row.credit)) for row in doc.accounts),
+	)
+
+
+def _owned_twins(orphan: str, cheque_no: str) -> list[str]:
+	return [
+		str(row.name)
+		for row in frappe.db.sql(
+			"""
+			select distinct twin.name
+			from `tabJournal Entry` twin
+			join `tabBank Transaction Payments` payment
+				on payment.payment_document = 'Journal Entry' and payment.payment_entry = twin.name
+			join `tabBank Transaction` bt on bt.name = payment.parent and bt.docstatus < 2
+			where twin.cheque_no = %s and twin.docstatus = 1 and twin.name != %s
+			""",
+			(cheque_no, orphan),
+			as_dict=True,
+		)
+	]
+
+
+def remove_orphan_journal_entries(dry_run: bool = True) -> dict:
+	"""Cancel the Journal Entries a double booking left that no Bank Transaction owns.
+
+	Only a Journal Entry that is an exact copy (company, date and every account line) of
+	one a Bank Transaction does own is cancelled: it books the same money a second time and
+	reverses nothing. One without such a twin is reported for review. Idempotent; dry-run
+	by default:
+
+		bench execute \\
+			mercury_banking_integration.sync.duplicates.remove_orphan_journal_entries --kwargs '{"dry_run": False}'
+	"""
+	cancelled: list[str] = []
+	needs_review: list[str] = []
+	failed: list[str] = []
+	for orphan in frappe.db.sql(ORPHAN_JOURNALS_SQL, {"uuid": UUID_SQL}, as_dict=True):
+		name = str(orphan.name)
+		twins = _owned_twins(name, str(orphan.cheque_no))
+		mine = _postings(name)
+		if not any(_postings(twin) == mine for twin in twins):
+			needs_review.append(name)
+			continue
+		if dry_run:
+			cancelled.append(f"{name} (kept {', '.join(twins)})")
+			continue
+		frappe.db.savepoint(SAVEPOINT)
+		try:
+			frappe.get_doc("Journal Entry", name).cancel()
+		except Exception:
+			frappe.db.rollback(save_point=SAVEPOINT)
+			frappe.log_error(title=f"Mercury orphan journal cleanup failed for {name}")
+			failed.append(name)
+			continue
+		cancelled.append(f"{name} (kept {', '.join(twins)})")
+
+	return {
+		"dry_run": dry_run,
+		"journal_entries_cancelled": cancelled,
+		"needs_review": needs_review,
 		"failed": failed,
 	}

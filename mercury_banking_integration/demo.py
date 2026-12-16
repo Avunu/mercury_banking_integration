@@ -22,7 +22,11 @@ import frappe
 from frappe.utils import add_days
 from frappe.utils.password import set_encrypted_password
 
-from mercury_banking_integration.client.models import MercuryAccount, MercuryTransaction
+from mercury_banking_integration.client.models import (
+	MercuryAccount,
+	MercuryCreditAccount,
+	MercuryTransaction,
+)
 
 CHECKING_ID = "5d2b7f0e-3c41-4a6e-9b1d-000000004101"
 SAVINGS_ID = "5d2b7f0e-3c41-4a6e-9b1d-000000005202"
@@ -153,6 +157,9 @@ class OfflineMercury:
 
 	def list_accounts(self) -> Iterator[MercuryAccount]:
 		return iter(MercuryAccount.model_validate(account) for account in ACCOUNTS)
+
+	def list_credit_accounts(self) -> list[MercuryCreditAccount]:
+		return []  # the demo company has no Mercury credit card
 
 	def list_transactions(
 		self, *, account_id: str | None = None, **_filters: Any

@@ -35,6 +35,7 @@ from mercury_banking_integration.client.models import (
 	ArInvoice,
 	CategoryData,
 	MercuryAccount,
+	MercuryCreditAccount,
 	MercuryEvent,
 	MercuryTransaction,
 	MercuryWebhook,
@@ -54,6 +55,7 @@ __all__ = [
 	"MercuryClient",
 	"MercuryConflictError",
 	"MercuryConnectionError",
+	"MercuryCreditAccount",
 	"MercuryError",
 	"MercuryEvent",
 	"MercuryNotFoundError",
@@ -104,6 +106,11 @@ class MercuryClient:
 
 	def list_accounts(self) -> Iterator[MercuryAccount]:
 		return paginate(self.transport, "accounts", envelope_key="accounts", item_model=MercuryAccount)
+
+	def list_credit_accounts(self) -> list[MercuryCreditAccount]:
+		"""Mercury IO credit cards. ``GET /accounts`` lists only checking and savings."""
+		payload = self.transport.request("GET", "credit")
+		return [MercuryCreditAccount.model_validate(item) for item in (payload or {}).get("accounts", [])]
 
 	def get_account(self, account_id: str) -> MercuryAccount:
 		return MercuryAccount.model_validate(self.transport.request("GET", f"account/{account_id}"))

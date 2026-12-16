@@ -55,6 +55,7 @@ scheduler_events = {
 		"mercury_banking_integration.tasks.sync_all_accounts",
 	],
 	"daily": [
+		"mercury_banking_integration.tasks.reconcile_check_deposits",
 		"mercury_banking_integration.tasks.backfill_auto_journals",
 		"mercury_banking_integration.tasks.check_webhook_health",
 		"mercury_banking_integration.ar.invoices.send_overdue_reminders",
