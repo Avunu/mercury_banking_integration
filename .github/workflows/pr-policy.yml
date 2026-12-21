@@ -15,7 +15,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: Avunu/frappe-nix/.github/workflows/app-pr-policy.yml@d070093efbe7153c90e6e3cbba5d6c6028d0e005 # v2.9.2
+    uses: Avunu/frappe-nix/.github/workflows/app-pr-policy.yml@eba9a09e66c2810ec167b7c7d3029b0ff7f4cfee # v3.1.0
     with:
       app: mercury_banking_integration
       integration-branch: develop
