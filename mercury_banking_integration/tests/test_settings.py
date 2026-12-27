@@ -103,9 +103,7 @@ class TestMercurySettings(MercuryTestCase):
 	def test_enabling_the_ar_gateway_registers_the_payment_gateway(self):
 		self.configure(enable_ar_gateway=1, ar_clearing_account=self.fixtures.clearing_gl)
 		self.assertTrue(frappe.db.exists("Payment Gateway", "Mercury"))
-		account = frappe.db.get_value(
-			"Payment Gateway Account", {"payment_gateway": "Mercury"}, "payment_account"
-		)
+		account = frappe.db.get_value("Payment Gateway Account", {"parent": "Mercury"}, "payment_account")
 		self.assertEqual(account, self.fixtures.clearing_gl)
 		# the company had no default gateway account; registering must not make Mercury it
 		company = frappe.db.get_value("Account", self.fixtures.clearing_gl, "company")
@@ -117,9 +115,7 @@ class TestMercurySettings(MercuryTestCase):
 
 		register_mercury_gateway(get_settings())
 		self.assertEqual(
-			frappe.get_all(
-				"Payment Gateway Account", {"payment_gateway": "Mercury"}, pluck="payment_account"
-			),
+			frappe.get_all("Payment Gateway Account", {"parent": "Mercury"}, pluck="payment_account"),
 			[self.fixtures.savings_gl],
 		)
 

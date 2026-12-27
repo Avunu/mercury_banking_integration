@@ -48,8 +48,9 @@ def verify_signature(raw_body: bytes, header: str | None) -> bool:
 
 
 # Mercury calls this unauthenticated; the body is HMAC-verified against the stored secret first.
+# Not rate limited: one sender delivers every account's events.
 # nosemgrep: guest-whitelisted-method -- the signed Mercury webhook, see above
-@frappe.whitelist(allow_guest=True, methods=["POST"])
+@frappe.whitelist(allow_guest=True, methods=["POST"], rate_limit=None)
 def webhook() -> str:
 	"""Fast-ack receiver: verify, record once, enqueue processing.
 
