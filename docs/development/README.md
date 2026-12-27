@@ -3,7 +3,7 @@ title: Develop Mercury Banking for ERPNext
 description: The dev shell, the tests and checks, CI and the release flow of this repository, and the one-off migration helpers.
 nav_title: Development
 order: 9
-updated: 2026-10-26
+updated: 2026-12-26
 ---
 
 This page is for people changing the app. [How it works](architecture.md) explains how the code is put together. The shared rules every Avunu app follows (managed files, checks, release flow) are in the frappe-nix [app standards documentation](https://docs.avunu.net/frappe-nix/docs/app-standards/), and this page does not repeat them.
@@ -53,9 +53,13 @@ The tests are in `mercury_banking_integration/tests/`. None of them reaches Merc
 
 ## Continuous integration and releases
 
-`.github/workflows/ci.yml` is managed by frappe-nix and runs on every pull request, every push to `main` and once a day, on the self-hosted runners. Its gates are `ci / lint` (the pre-commit hooks), `ci / typecheck`, `ci / test` (`frappe-test` with coverage) and `ci / marketplace` (the checks of `marketplace/listing.toml`). `pr-policy.yml` checks a pull request's base, title and commits, `nightly.yml` runs the integration tests, the screenshots, the link check and the duplication check each night, and `deps.yml` relocks and auto-merges dependency pull requests, with a daily sweep and a weekly Python relock.
+`develop` follows Frappe's `develop` (17) and makes no releases. `version-16-hotfix` is the Frappe 16 line, and a merged pull request on either branch is [carried to the other](https://docs.avunu.net/frappe-nix/docs/app-standards/ports/).
 
-`release.yml` runs release-please. Merging conventional commits to `main` opens a release pull request that bumps the version in `package.json` and `mercury_banking_integration/__init__.py` and writes `CHANGELOG.md`; merging that publishes the GitHub release.
+Send a change to `develop`, unless it only applies to Frappe 16. Fixes, features and documentation are carried over once they merge; dependency and CI changes are not. A breaking change stays on `develop`. Add the `no-port` label before merging to keep a change on one branch.
+
+`.github/workflows/ci.yml` is managed by frappe-nix and runs on every pull request, every push to `develop` or `version-16-hotfix` and once a day, on the self-hosted runners. Its gates are `ci / lint` (the pre-commit hooks), `ci / typecheck`, `ci / test` (`frappe-test` with coverage) and `ci / marketplace` (the checks of `marketplace/listing.toml`). `pr-policy.yml` checks a pull request's base, title and commits, `nightly.yml` runs the integration tests, the screenshots, the link check and the duplication check each night, and `deps.yml` relocks and auto-merges dependency pull requests, with a daily sweep and a weekly Python relock.
+
+`release.yml` runs release-please. Merging conventional commits to `version-16-hotfix` opens a release pull request that bumps the version in `package.json` and `mercury_banking_integration/__init__.py` and writes `CHANGELOG.md`; merging that publishes the GitHub release.
 
 `docs.yml` checks this documentation with Avunu/site-docs when `docs/` changes. To run the same check locally, clone [Avunu/site-docs](https://github.com/Avunu/site-docs) and, from its folder (Node 24), run:
 
