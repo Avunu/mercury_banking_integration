@@ -66,6 +66,18 @@ class MigrateTestCase(MercuryTestCase):
 
 
 class TestGatewayCutover(MigrateTestCase):
+	def make_gateway(self, name: str, default: int) -> None:
+		frappe.get_doc({"doctype": "Payment Gateway", "gateway": name}).insert(ignore_if_duplicate=True)
+		gateway = frappe.get_doc("Payment Gateway", name)
+		gateway.set(
+			"payment_gateway_account",
+			[{"company": COMPANY, "payment_account": self.fixtures.clearing_gl, "is_default": default}],
+		)
+		gateway.save()
+
+	def is_default(self, gateway: str) -> int:
+		return cast("int", frappe.db.get_value("Payment Gateway Account", {"parent": gateway}, "is_default"))
+
 	def test_repoint_subscription_plans(self):
 		frappe.get_doc(
 			{
@@ -74,34 +86,34 @@ class TestGatewayCutover(MigrateTestCase):
 				"plan_name": "_Test Mercury Plan",
 				"item": "_Test Item",
 				"currency": "USD",
-				"payment_gateway": "GoCardless - USD",
+				"payment_gateway": "_Test Old Gateway",
 			}
 		).db_insert()
-		dry = migrate.repoint_subscription_plans("GoCardless - USD", "Mercury - USD", dry_run=True)
+		dry = migrate.repoint_subscription_plans("_Test Old Gateway", "_Test New Gateway", dry_run=True)
 		self.assertEqual(dry, {"would_repoint": ["_Test Mercury Plan"], "count": 1})
-		migrate.repoint_subscription_plans("GoCardless - USD", "Mercury - USD", dry_run=False)
+		# a gateway without an account cannot collect for a plan
+		with self.assertRaises(frappe.ValidationError):
+			migrate.repoint_subscription_plans("_Test Old Gateway", "_Test New Gateway", dry_run=False)
+
+		self.make_gateway("_Test New Gateway", 0)
+		migrate.repoint_subscription_plans("_Test Old Gateway", "_Test New Gateway", dry_run=False)
 		self.assertEqual(
-			frappe.db.get_value("Subscription Plan", "_Test Mercury Plan", "payment_gateway"), "Mercury - USD"
+			frappe.db.get_value(
+				"Subscription Plan", "_Test Mercury Plan", ["payment_gateway", "payment_account"]
+			),
+			("_Test New Gateway", self.fixtures.clearing_gl),
 		)
 
 	def test_set_default_gateway_account(self):
-		for name, default in (("_Test Old PGA", 1), ("_Test Mercury PGA", 0)):
-			frappe.get_doc(
-				{
-					"doctype": "Payment Gateway Account",
-					"name": name,
-					"payment_gateway": "Mercury",
-					"company": COMPANY,
-					"payment_account": self.fixtures.clearing_gl,
-					"is_default": default,
-				}
-			).db_insert()
-		dry = migrate.set_default_gateway_account("_Test Mercury PGA", dry_run=True)
-		self.assertIn("_Test Old PGA", dry["current_defaults"])
-		applied = migrate.set_default_gateway_account("_Test Mercury PGA", dry_run=False)
-		self.assertIn("_Test Old PGA", applied["unset"])
-		self.assertEqual(frappe.db.get_value("Payment Gateway Account", "_Test Old PGA", "is_default"), 0)
-		self.assertEqual(frappe.db.get_value("Payment Gateway Account", "_Test Mercury PGA", "is_default"), 1)
+		self.make_gateway("_Test Old Gateway", 1)
+		self.make_gateway("_Test New Gateway", 0)
+		dry = migrate.set_default_gateway_account("_Test New Gateway", dry_run=True)
+		self.assertEqual(dry["current_defaults"], ["_Test Old Gateway"])
+		self.assertEqual(self.is_default("_Test Old Gateway"), 1)
+		applied = migrate.set_default_gateway_account("_Test New Gateway", dry_run=False)
+		self.assertEqual(applied, {"unset": ["_Test Old Gateway"], "set": "_Test New Gateway"})
+		self.assertEqual(self.is_default("_Test Old Gateway"), 0)
+		self.assertEqual(self.is_default("_Test New Gateway"), 1)
 
 	def test_snapshot_plaid_integration_ids(self):
 		frappe.db.set_value("Bank Account", self.fixtures.savings, "integration_id", "plaid-123")

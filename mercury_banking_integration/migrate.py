@@ -11,7 +11,7 @@ an exception rolls the whole action back instead of leaving it half applied.
 Examples:
 	bench execute \
 		mercury_banking_integration.migrate.repoint_subscription_plans \
-		--kwargs '{"from_gateway_account": "GoCardless - GC", "to_gateway_account": "Mercury"}'
+		--kwargs '{"from_gateway": "GoCardless-GC", "to_gateway": "Mercury"}'
 	bench execute mercury_banking_integration.migrate.snapshot_plaid_integration_ids
 	bench execute \
 		mercury_banking_integration.migrate.find_duplicate_bank_transactions --kwargs '{"around": "2026-08-01"}'
@@ -33,36 +33,53 @@ if TYPE_CHECKING:
 	import datetime
 
 	from frappe.core.doctype.file.file import File  # frappe-vulture:ignore
+	from frappe.model.document import Document  # frappe-vulture:ignore
 
 
-def repoint_subscription_plans(from_gateway_account: str, to_gateway_account: str, dry_run: bool = True):
-	"""Stage 3: repoint Subscription Plan.payment_gateway (Link → Payment Gateway Account)."""
-	plans = frappe.get_all(
-		"Subscription Plan",
-		filters={"payment_gateway": from_gateway_account},
-		pluck="name",
-	)
+def repoint_subscription_plans(from_gateway: str, to_gateway: str, dry_run: bool = True):
+	"""Stage 3: move the Subscription Plans of one Payment Gateway to another and its payment account."""
+	plans = frappe.get_all("Subscription Plan", filters={"payment_gateway": from_gateway}, pluck="name")
 	if dry_run:
 		return {"would_repoint": plans, "count": len(plans)}
+	account = frappe.db.get_value(
+		"Payment Gateway Account",
+		{"parenttype": "Payment Gateway", "parent": to_gateway},
+		"payment_account",
+		order_by="idx",
+	)
+	if not account:
+		frappe.throw(_("Payment Gateway {0} has no Payment Gateway Account").format(to_gateway))
 	for plan in plans:
-		frappe.db.set_value("Subscription Plan", plan, "payment_gateway", to_gateway_account)
+		frappe.db.set_value(
+			"Subscription Plan", plan, {"payment_gateway": to_gateway, "payment_account": account}
+		)
 	return {"repointed": plans, "count": len(plans)}
 
 
-def set_default_gateway_account(gateway_account: str, dry_run: bool = True):
-	"""Stage 3: flip Payment Gateway Account is_default (moves the e-Billing path).
+def set_default_gateway_account(gateway: str, dry_run: bool = True):
+	"""Stage 3: make a Payment Gateway the default of its companies (moves the e-Billing path).
 
-	CAUTION: the default PGA is global — anything creating Payment Requests
-	without an explicit gateway follows it.
+	CAUTION: anything creating Payment Requests in those companies without an
+	explicit gateway follows the default.
 	"""
-	current_defaults = frappe.get_all("Payment Gateway Account", filters={"is_default": 1}, pluck="name")
+	doc = frappe.get_doc("Payment Gateway", gateway)
+	rows = cast("list[Document]", doc.get("payment_gateway_account"))
+	current_defaults = frappe.get_all(
+		"Payment Gateway Account",
+		filters={
+			"parenttype": "Payment Gateway",
+			"company": ["in", [row.get("company") for row in rows]],
+			"is_default": 1,
+		},
+		pluck="parent",
+	)
 	if dry_run:
-		return {"current_defaults": current_defaults, "would_set": gateway_account}
-	for name in current_defaults:
-		if name != gateway_account:
-			frappe.db.set_value("Payment Gateway Account", name, "is_default", 0)
-	frappe.db.set_value("Payment Gateway Account", gateway_account, "is_default", 1)
-	return {"unset": [n for n in current_defaults if n != gateway_account], "set": gateway_account}
+		return {"current_defaults": current_defaults, "would_set": gateway}
+	for row in rows:
+		row.set("is_default", 1)
+	# payments keeps one default per company, and unticks the other gateways'
+	doc.save()
+	return {"unset": [name for name in current_defaults if name != gateway], "set": gateway}
 
 
 def snapshot_plaid_integration_ids():

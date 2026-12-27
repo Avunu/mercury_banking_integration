@@ -31,6 +31,9 @@ from typing import TYPE_CHECKING, Literal, cast
 import frappe
 from frappe import _
 
+if TYPE_CHECKING:
+	from frappe.model.document import Document  # frappe-vulture:ignore
+
 GATEWAY_NAME = "Mercury"
 SUPPORTED_CURRENCIES = ("USD",)
 
@@ -93,7 +96,7 @@ class MercuryARGatewayMixin:
 
 
 def register_mercury_gateway(settings) -> None:
-	"""Idempotently register the Payment Gateway + Payment Gateway Account."""
+	"""Idempotently register the Payment Gateway and its gateway account row."""
 	from payments.utils import create_payment_gateway
 
 	create_payment_gateway(GATEWAY_NAME, settings="Mercury Settings", controller=None)
@@ -104,34 +107,25 @@ def register_mercury_gateway(settings) -> None:
 		"tuple[str | None, str]",
 		frappe.db.get_value("Account", settings.ar_clearing_account, ["account_currency", "company"]),
 	)
-	existing = cast(
-		"frappe._dict | None",
-		frappe.db.get_value(
-			"Payment Gateway Account",
-			{"payment_gateway": GATEWAY_NAME},
-			["name", "payment_account"],
-			as_dict=True,
-		),
-	)
-	if existing:
-		if existing.payment_account != settings.ar_clearing_account:
-			frappe.db.set_value(
-				"Payment Gateway Account", str(existing.name), "payment_account", settings.ar_clearing_account
-			)
+	# the gateway accounts are a table on the Payment Gateway (custom fields of the payments app)
+	gateway = frappe.get_doc("Payment Gateway", GATEWAY_NAME)
+	rows = cast("list[Document]", gateway.get("payment_gateway_account"))
+	if rows:
+		if rows[0].get("payment_account") != settings.ar_clearing_account:
+			rows[0].db_set("payment_account", settings.ar_clearing_account)
 		return
-	gateway_account = frappe.get_doc(
+	row = gateway.append(
+		"payment_gateway_account",
 		{
-			"doctype": "Payment Gateway Account",
-			"payment_gateway": GATEWAY_NAME,
 			"payment_account": settings.ar_clearing_account,
 			"currency": currency or "USD",
-			# erpnext v16 names the gateway account after the company and requires it
 			"company": company,
 			"payment_channel": "Email",
 			"is_default": 0,
-		}
-	).insert(ignore_permissions=True)
-	if gateway_account.get("is_default"):
-		# erpnext makes the first gateway account of a company its default on validate.
+		},
+	)
+	gateway.save(ignore_permissions=True)
+	if row.get("is_default"):
+		# payments makes the first gateway account of a company its default on validate.
 		# Moving the default is a separate, deliberate step (migrate.set_default_gateway_account).
-		gateway_account.db_set("is_default", 0)
+		row.db_set("is_default", 0)

@@ -60,7 +60,7 @@ class ARTestCase(MercuryTestCase):
 		frappe.db.set_value("Customer", CUSTOMER, {"email_id": PAYER_EMAIL, "mercury_customer_id": None})
 		self.notify = self._patch("mercury_banking_integration.ar.invoices.notify_failure")
 		self.gateway_account = cast(
-			"str", frappe.db.get_value("Payment Gateway Account", {"payment_gateway": "Mercury"})
+			"str", frappe.db.get_value("Payment Gateway Account", {"parent": "Mercury"})
 		)
 
 	def mock_invoice_creation(self, invoice_id: str = "inv-1", **invoice: Any) -> None:

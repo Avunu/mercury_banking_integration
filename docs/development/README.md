@@ -3,7 +3,7 @@ title: Develop Mercury Banking for ERPNext
 description: The dev shell, the tests and checks, CI and the release flow of this repository, and the one-off migration helpers.
 nav_title: Development
 order: 9
-updated: 2026-10-26
+updated: 2026-12-26
 ---
 
 This page is for people changing the app. [How it works](architecture.md) explains how the code is put together. The shared rules every Avunu app follows (managed files, checks, release flow) are in the frappe-nix [app standards documentation](https://docs.avunu.net/frappe-nix/docs/app-standards/), and this page does not repeat them.
@@ -53,9 +53,13 @@ The tests are in `mercury_banking_integration/tests/`. None of them reaches Merc
 
 ## Continuous integration and releases
 
-`.github/workflows/ci.yml` is managed by frappe-nix and runs on every pull request, every push to `main` and once a day, on the self-hosted runners. Its gates are `ci / lint` (the pre-commit hooks), `ci / typecheck`, `ci / test` (`frappe-test` with coverage) and `ci / marketplace` (the checks of `marketplace/listing.toml`). `pr-policy.yml` checks a pull request's base, title and commits, `nightly.yml` runs the integration tests, the screenshots, the link check and the duplication check each night, and `deps.yml` relocks and auto-merges dependency pull requests, with a daily sweep and a weekly Python relock.
+`develop` follows Frappe's `develop` (17) and makes no releases. `version-16-hotfix` is the Frappe 16 line, and a merged pull request on either branch is [carried to the other](https://docs.avunu.net/frappe-nix/docs/app-standards/ports/).
 
-`release.yml` runs release-please. Merging conventional commits to `main` opens a release pull request that bumps the version in `package.json` and `mercury_banking_integration/__init__.py` and writes `CHANGELOG.md`; merging that publishes the GitHub release.
+Send a change to `develop`, unless it only applies to Frappe 16. Fixes, features and documentation are carried over once they merge; dependency and CI changes are not. A breaking change stays on `develop`. Add the `no-port` label before merging to keep a change on one branch.
+
+`.github/workflows/ci.yml` is managed by frappe-nix and runs on every pull request, every push to `develop` or `version-16-hotfix` and once a day, on the self-hosted runners. Its gates are `ci / lint` (the pre-commit hooks), `ci / typecheck`, `ci / test` (`frappe-test` with coverage) and `ci / marketplace` (the checks of `marketplace/listing.toml`). `pr-policy.yml` checks a pull request's base, title and commits, `nightly.yml` runs the integration tests, the screenshots, the link check and the duplication check each night, and `deps.yml` relocks and auto-merges dependency pull requests, with a daily sweep and a weekly Python relock.
+
+`release.yml` runs release-please. Merging conventional commits to `version-16-hotfix` opens a release pull request that bumps the version in `package.json` and `mercury_banking_integration/__init__.py` and writes `CHANGELOG.md`; merging that publishes the GitHub release.
 
 `docs.yml` checks this documentation with Avunu/site-docs when `docs/` changes. To run the same check locally, clone [Avunu/site-docs](https://github.com/Avunu/site-docs) and, from its folder (Node 24), run:
 
@@ -70,15 +74,15 @@ The screenshots in `docs/screenshots/` are generated from `marketplace/screensho
 
 `mercury_banking_integration/migrate.py` holds one-off helpers for moving a site that used GoCardless for invoicing and Plaid for bank feeds to this app. They are run with `bench --site <SITE_NAME> execute`. None of them commits on its own (`bench execute` commits when the function returns), and the ones that change data are dry runs unless you pass `dry_run` false. The order that works:
 
-1. **Prepare.** Install the app, create the AR clearing account, and fill in **Mercury Settings**. The Mercury Payment Gateway Account is created with **Is Default** off, so nothing changes for existing Payment Requests.
+1. **Prepare.** Install the app, create the AR clearing account, and fill in **Mercury Settings**. The Mercury Payment Gateway Account is created with **Is Default** off, so a company with a default gateway keeps using it.
 2. **Payroll first.** Onboard the employees and pay one Payroll Entry with **Pay via Mercury** in `Request Approval` mode, then check that the Bank Transactions reconcile against the payroll Journal Entry. This does not touch GoCardless.
-3. **Invoicing pilot.** Move one or two Subscription Plans to the Mercury gateway account and follow a full cycle, from Payment Request to funding Journal Entry:
+3. **Invoicing pilot.** Move one or two Subscription Plans to the Mercury gateway and follow a full cycle, from Payment Request to funding Journal Entry:
 
    ```bash
-   bench --site <SITE_NAME> execute mercury_banking_integration.migrate.repoint_subscription_plans --kwargs '{"from_gateway_account": "<OLD_GATEWAY_ACCOUNT>", "to_gateway_account": "<MERCURY_GATEWAY_ACCOUNT>", "dry_run": false}'
+   bench --site <SITE_NAME> execute mercury_banking_integration.migrate.repoint_subscription_plans --kwargs '{"from_gateway": "<OLD_GATEWAY>", "to_gateway": "Mercury", "dry_run": false}'
    ```
 
-4. **Invoicing cutover.** Tell your customers, make the Mercury gateway account the default with `migrate.set_default_gateway_account` (the default is global: anything that creates Payment Requests without naming a gateway follows it), and move the remaining Subscription Plans. Keep the old gateway's webhooks live long enough for payments and chargebacks in flight.
+4. **Invoicing cutover.** Tell your customers, make Mercury the default with `migrate.set_default_gateway_account` (the default is per company: anything that creates Payment Requests there without naming a gateway follows it), and move the remaining Subscription Plans. Keep the old gateway's webhooks live long enough for payments and chargebacks in flight.
 5. **Bank feed cutover**, at a chosen moment:
    1. Run a last Plaid sync, then `migrate.snapshot_plaid_integration_ids`, which records each Bank Account's Plaid **Integration ID** in a comment on Plaid Settings for rollback.
    2. Run **Sync Accounts**. It adopts the Plaid Bank Accounts by account number.

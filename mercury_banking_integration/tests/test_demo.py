@@ -57,7 +57,7 @@ class TestDemo(MercuryTestCase):
 		self.assertEqual(
 			frappe.db.get_single_value("Mercury Settings", "ar_destination_bank_account"), checking
 		)
-		self.assertTrue(frappe.db.exists("Payment Gateway Account", {"payment_gateway": "Mercury"}))
+		self.assertTrue(frappe.db.exists("Payment Gateway Account", {"parent": "Mercury"}))
 		settings = cast("MercurySettings", frappe.get_doc("Mercury Settings"))
 		self.assertEqual(settings.get("sandbox_api_token"), "*" * len(demo.DEMO_TOKEN))  # shows as saved
 		self.assertEqual(settings.get_api_token(), demo.DEMO_TOKEN)
