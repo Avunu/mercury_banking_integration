@@ -41,6 +41,8 @@ if TYPE_CHECKING:
 	class MercuryPaymentRequest(PaymentRequest):
 		"""PaymentRequest + Mercury AR custom fields (custom/payment_request.json)."""
 
+		# a custom field of the payments app
+		payment_account: str | None
 		mercury_invoice_id: str | None
 		mercury_reminder_count: int | None
 		mercury_last_reminder_on: str | None

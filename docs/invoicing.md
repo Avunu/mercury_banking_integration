@@ -15,14 +15,14 @@ Mercury cannot pull money from a customer's account, so every payment is made by
 1. Run **Sync Accounts** so that the Bank Account that should receive payments has a **Mercury Account ID**. See [Bank sync](bank-sync.md#connect-your-mercury-accounts).
 2. Create a clearing account for money that Mercury has collected but not yet paid out, for example `Mercury AR Clearing` under Current Assets.
 3. In **Mercury Settings**, tick **Enable AR Gateway** and set the **Destination Bank Account** and the **AR Clearing Account**. Choose the **Invoice Email Sender**, and which payment methods the pay page offers with **Accept ACH Debit** and **Accept Credit Card**. If you accept cards, set a **Card Fees Account**.
-4. Save. The app creates the `Mercury` Payment Gateway and a Payment Gateway Account for it, with the clearing account as its payment account and the **Payment Channel** Email. ERPNext names it after the gateway, the currency and the company abbreviation, for example `Mercury - USD - EX`.
+4. Save. The app creates the `Mercury` Payment Gateway and a Payment Gateway Account for it, with the clearing account as its payment account and the **Payment Channel** Email. It is the row in the **Payment Gateway Account** table of the `Mercury` Payment Gateway.
 
-The new Payment Gateway Account is not made the default, so nothing changes until you choose it. Saving the settings again with another clearing account updates the existing Payment Gateway Account.
+The new Payment Gateway Account is not made the default, so a company that has a default gateway keeps using it. If a company has no default, ERPNext may choose Mercury for a new Payment Request in USD that names no gateway. Saving the settings again with another clearing account updates the existing Payment Gateway Account.
 
 ## Bill a customer
 
 1. Make a Payment Request (Inward) for a Customer, in USD, for example from a Sales Invoice or a Sales Order.
-2. Choose the Mercury account in **Payment Gateway Account**, check **To** (the customer's email address) and **Subject**, and submit.
+2. Choose `Mercury` in **Payment Gateway** and the clearing account in **Payment Account**, check **To** (the customer's email address) and **Subject**, and submit.
 
 On submit the app:
 

@@ -21,3 +21,11 @@ interface Window {
 	// app-owned: set by mercury_recipient.js, which hooks.py loads before employee.js and supplier.js
 	mercury_integration: MercuryIntegrationDesk;
 }
+
+declare namespace FrappeDocTypeFields {
+	interface PaymentRequest {
+		// a custom field the payments app adds when it is installed
+		/** Payment Gateway · Link → Payment Gateway */
+		payment_gateway?: string | null;
+	}
+}
