@@ -5,7 +5,7 @@ app_name = "mercury_banking_integration"
 app_title = "Mercury Banking for ERPNext"
 app_publisher = "Avunu LLC"
 app_description = "Mercury bank sync, ACH payouts, invoicing and GL coding for ERPNext"
-app_email = "mail@avu.nu"
+app_email = "mail@avunu.net"
 app_license = "MIT"
 
 # Frappe's About dialog takes the logo from here. not_listed keeps the app off the apps screen.
