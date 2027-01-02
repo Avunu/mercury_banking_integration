@@ -119,7 +119,7 @@ The full list, and the errors the app raises with their fixes, are in [docs/trou
 
 - Documentation: [docs.avunu.net/mercury-banking-integration/](https://docs.avunu.net/mercury-banking-integration/)
 - Bug reports and questions: [GitHub issues](https://github.com/Avunu/mercury_banking_integration/issues)
-- E-mail: <mail@avu.nu>
+- E-mail: <mail@avunu.net>
 
 <!-- frappe-nix:end support -->
 
