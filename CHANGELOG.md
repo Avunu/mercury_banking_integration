@@ -1,5 +1,15 @@
 # Changelog
 
+## [16.2.2](https://github.com/Avunu/mercury_banking_integration/compare/v16.2.1...v16.2.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** bump Avunu/site-docs/.github/workflows/check-docs.yml ([d05b11c](https://github.com/Avunu/mercury_banking_integration/commit/d05b11c543d5732b9df20a4af74fe4a520d736a9))
+* **deps:** bump Avunu/site-docs/.github/workflows/check-docs.yml from 0.4.2 to 0.7.0 in the actions group ([#138](https://github.com/Avunu/mercury_banking_integration/issues/138)) ([d05b11c](https://github.com/Avunu/mercury_banking_integration/commit/d05b11c543d5732b9df20a4af74fe4a520d736a9))
+* **deps:** bump https://github.com/agritheory/test_utils ([fde753e](https://github.com/Avunu/mercury_banking_integration/commit/fde753e4d18fd86480ee450b5a3fc443ed475398))
+* **deps:** bump https://github.com/agritheory/test_utils from v1.31.1 to 1.31.2 in the test-utils group ([#141](https://github.com/Avunu/mercury_banking_integration/issues/141)) ([fde753e](https://github.com/Avunu/mercury_banking_integration/commit/fde753e4d18fd86480ee450b5a3fc443ed475398))
+
 ## [16.2.1](https://github.com/Avunu/mercury_banking_integration/compare/v16.2.0...v16.2.1) (2026-12-16)
 
 
